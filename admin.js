@@ -34,6 +34,7 @@
         setupVideos();
         setupAnnouncements();
         setupRequests();
+        setupDockMaster();
         setupSettings();
       });
     }).catch(function (e) {
@@ -2660,5 +2661,118 @@
           '<button type="button" class="btn-sm btn-primary-sm" data-hr-save="' + x.id + '">Save</button>' +
         '</div></div>';
     }).join('') : '<p class="note">No help requests here.</p>';
+  }
+
+  /* ---------- Dock Master: slip requests from the public Request a Slip form ---------- */
+  var SR_STATUS = { new: 'New', contacted: 'Contacted', booked: 'Booked', declined: 'Declined' };
+  var srRows = [], srTimer = null;
+  function setupDockMaster() {
+    $('srRefresh').addEventListener('click', loadSlipRequests);
+    ['srStatus', 'srWhen', 'srSort'].forEach(function (id) { $(id).addEventListener('change', drawSlipRequests); });
+    $('srSearch').addEventListener('input', function () { clearTimeout(srTimer); srTimer = setTimeout(drawSlipRequests, 150); });
+    $('srCsv').addEventListener('click', slipRequestsCsv);
+    $('srList').addEventListener('click', function (e) {
+      var same = e.target.closest('[data-sr-email]');
+      if (same) {   // "Requested 3 times": show all of this person's requests
+        $('srSearch').value = same.getAttribute('data-sr-email');
+        $('srStatus').value = 'all'; $('srWhen').value = 'all';
+        drawSlipRequests();
+        return;
+      }
+      var b = e.target.closest('[data-sr-save]'); if (!b) return;
+      var id = b.getAttribute('data-sr-save'), card = b.closest('.hr-card');
+      b.disabled = true;
+      sb.from('slip_requests').update({ status: card.querySelector('select').value, admin_note: card.querySelector('textarea').value.trim(),
+        updated_at: new Date().toISOString() }).eq('id', id).then(function (r) {
+        b.disabled = false;
+        if (r.error) { alert(r.error.message); return; }
+        loadSlipRequests();
+      });
+    });
+    loadSlipRequests();
+  }
+  function loadSlipRequests() {
+    return sb.from('slip_requests').select('*').order('created_at', { ascending: false }).limit(2000).then(function (r) {
+      if (r.error) { $('srList').innerHTML = '<p class="member-login-error">Couldn’t load slip requests: ' + D.esc(r.error.message) + '</p>'; return; }
+      srRows = r.data || [];
+      var n = srRows.filter(function (x) { return x.status === 'new'; }).length;
+      $('dockTab').innerHTML = 'Dock Master' + (n ? '<span class="board-count">' + n + '</span>' : '');
+      $('dockTab').title = n ? n + ' new slip request' + (n > 1 ? 's' : '') : '';
+      drawSlipRequests();
+    });
+  }
+  function srToday() {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()).slice(0, 10);
+  }
+  function srDay(d) {
+    return d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  }
+  function srFeet(v) { var m = String(v || '').match(/\d+(\.\d+)?/); return m ? parseFloat(m[0]) : 0; }
+  function srFiltered() {
+    var q = $('srSearch').value.trim().toLowerCase(), st = $('srStatus').value, when = $('srWhen').value, sort = $('srSort').value, today = srToday();
+    var digits = q.replace(/\D/g, '');
+    var rows = srRows.filter(function (x) {
+      if (st === 'open' ? (x.status !== 'new' && x.status !== 'contacted') : (st !== 'all' && x.status !== st)) return false;
+      if (when === 'upcoming' && !(x.arrival && x.arrival >= today)) return false;
+      if (when === 'here' && !(x.arrival && x.arrival <= today && (!x.departure || x.departure >= today))) return false;
+      if (when === 'past' && !(x.departure && x.departure < today)) return false;
+      if (!q) return true;
+      var hay = [x.first_name, x.last_name, x.first_name + ' ' + x.last_name, x.vessel_name, x.email, x.phone, x.plans, x.admin_note, x.length].join(' ').toLowerCase();
+      return hay.indexOf(q) >= 0 || (digits.length >= 4 && String(x.phone || '').replace(/\D/g, '').indexOf(digits) >= 0);
+    });
+    rows.sort(function (a, b) {
+      if (sort === 'arrival') return String(a.arrival || '9999').localeCompare(String(b.arrival || '9999'));
+      if (sort === 'name') return (a.last_name + ' ' + a.first_name).toLowerCase().localeCompare((b.last_name + ' ' + b.first_name).toLowerCase());
+      if (sort === 'length') return srFeet(b.length) - srFeet(a.length);
+      return String(b.created_at).localeCompare(String(a.created_at));
+    });
+    return rows;
+  }
+  function drawSlipRequests() {
+    var rows = srFiltered();
+    var byEmail = {};
+    srRows.forEach(function (x) { byEmail[x.email] = (byEmail[x.email] || 0) + 1; });
+    var tel = function (p) { return String(p || '').replace(/[^\d+]/g, ''); };
+    $('srCount').textContent = srRows.length ? rows.length + ' of ' + srRows.length + ' request' + (srRows.length === 1 ? '' : 's') : '';
+    $('srList').innerHTML = rows.length ? rows.map(function (x) {
+      var nights = x.arrival && x.departure ? Math.round((Date.parse(x.departure) - Date.parse(x.arrival)) / 86400000) : null;
+      var boat = [x.length && 'Length ' + x.length, x.beam && 'Beam ' + x.beam, x.draft && 'Draft ' + x.draft].filter(Boolean).map(D.esc).join(' &middot; ');
+      var dates = x.arrival ? 'Arriving <strong>' + D.esc(srDay(x.arrival)) + '</strong>' +
+        (x.departure ? ' &rarr; leaving <strong>' + D.esc(srDay(x.departure)) + '</strong> (' + nights + ' night' + (nights === 1 ? '' : 's') + ')' : ' &middot; no departure date') : '';
+      var repeat = byEmail[x.email] > 1 ? ' <button type="button" class="dm-repeat" data-sr-email="' + D.esc(x.email) + '">Requested ' + byEmail[x.email] + ' times</button>' : '';
+      var st = { new: 'new', contacted: 'open', booked: 'done', declined: 'declined' }[x.status] || 'new';
+      return '<div class="hr-card st-' + st + '">' +
+        '<div class="hr-head"><div><strong>' + D.esc(x.last_name) + ', ' + D.esc(x.first_name) + '</strong>' +
+          (x.vessel_name ? ' &middot; <span class="dm-boat">' + D.esc(x.vessel_name) + '</span>' : '') + repeat + '</div>' +
+          '<div class="note">Sent ' + D.esc(D.fmtWhen(x.created_at)) + ' <span class="help-status help-' + st + '">' + SR_STATUS[x.status] + '</span></div></div>' +
+        '<div class="dm-facts">' + (dates ? '<span>' + dates + '</span>' : '') + (boat ? '<span>' + boat + '</span>' : '') + '</div>' +
+        (x.plans ? '<div class="hr-msg">' + D.esc(x.plans) + '</div>' : '') +
+        '<div class="hr-contact">' +
+          '<a href="mailto:' + D.esc(x.email) + '?subject=' + encodeURIComponent('Your slip request at New Bern Grand Marina') + '">' + D.esc(x.email) + '</a>' +
+          (x.phone ? '<span>' + D.esc(x.phone) + ' &nbsp;<a href="tel:' + D.esc(tel(x.phone)) + '">Call</a> &middot; <a href="sms:' + D.esc(tel(x.phone)) + '">Text</a></span>' : '') +
+        '</div>' +
+        '<div class="hr-edit">' +
+          '<label style="font-size:.85rem">Status <select>' + Object.keys(SR_STATUS).map(function (s) {
+            return '<option value="' + s + '"' + (s === x.status ? ' selected' : '') + '>' + SR_STATUS[s] + '</option>'; }).join('') + '</select></label>' +
+          '<textarea rows="2" maxlength="2000" placeholder="Notes for the office (slip assigned, quote given&hellip;)">' + D.esc(x.admin_note || '') + '</textarea>' +
+          '<button type="button" class="btn-sm btn-primary-sm" data-sr-save="' + x.id + '">Save</button>' +
+        '</div></div>';
+    }).join('') : '<p class="note">' + (srRows.length ? 'No slip requests match.' : 'No slip requests yet.') + '</p>';
+  }
+  function slipRequestsCsv() {
+    var rows = srFiltered();
+    var cols = [['Received', function (x) { return new Date(x.created_at).toLocaleString('en-US', { timeZone: 'America/New_York' }); }],
+      ['Status', function (x) { return SR_STATUS[x.status] || x.status; }], ['Last Name', 'last_name'], ['First Name', 'first_name'],
+      ['Vessel Name', 'vessel_name'], ['Length', 'length'], ['Beam', 'beam'], ['Draft', 'draft'], ['Email', 'email'], ['Phone', 'phone'],
+      ['Estimated Arrival', 'arrival'], ['Estimated Departure', 'departure'], ['Plans', 'plans'], ['Office Notes', 'admin_note']];
+    var cell = function (v) { v = v == null ? '' : String(v); if (/^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+    var csv = [cols.map(function (c) { return cell(c[0]); }).join(',')].concat(rows.map(function (x) {
+      return cols.map(function (c) { return cell(typeof c[1] === 'function' ? c[1](x) : x[c[1]]); }).join(',');
+    })).join('\r\n');
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' }));
+    a.download = 'slip-requests-' + srToday() + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
 })();

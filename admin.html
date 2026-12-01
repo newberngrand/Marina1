@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin | New Bern Grand Marina</title>
 <meta name="robots" content="noindex, nofollow">
-<link rel="stylesheet" href="style.css?v=202612011200">
-<script src="site-look.js?v=202612011200"></script>
+<link rel="stylesheet" href="style.css?v=202612011400">
+<script src="site-look.js?v=202612011400"></script>
 </head>
 <body data-member-portal>
 
@@ -62,6 +62,7 @@
         <button type="button" class="admin-tab" data-tab="gallery" role="tab">Gallery</button>
         <button type="button" class="admin-tab" data-tab="members" role="tab">Members</button>
         <button type="button" class="admin-tab" data-tab="email" role="tab">Email Members</button>
+        <button type="button" class="admin-tab" data-tab="dockmaster" role="tab" id="dockTab">Dock Master</button>
         <button type="button" class="admin-tab" data-tab="log" role="tab">Activity Log</button>
         <a class="admin-tab admin-tab-link" id="boardTab" href="board.html" hidden>Board</a>
         <a class="admin-tab admin-tab-link" id="galReviewTab" href="gallery-review.html" title="Photos and videos sent by members">Gallery Review</a>
@@ -120,6 +121,49 @@
           <button type="button" class="btn-sm" id="stUndo">Undo changes</button>
           <span class="note" id="stMsg"></span>
         </div>
+      </div>
+
+      <!-- DOCK MASTER -->
+      <div class="admin-panel" data-panel="dockmaster" hidden>
+        <div class="admin-panel-head">
+          <h2>Dock Master</h2>
+        </div>
+        <div class="dm-section">
+          <div class="dm-section-head">
+            <h3>Slip Requests</h3>
+            <div class="dm-head-tools">
+              <button type="button" class="btn-sm" id="srCsv">Download list</button>
+              <button type="button" class="btn-sm" id="srRefresh">Refresh</button>
+            </div>
+          </div>
+          <p class="note" style="margin:0 0 12px">Everyone who has sent the <a href="request-slip.html" target="_blank" rel="noopener">Request a Slip</a> form. Search by name, boat, email, phone or plans. Where new requests are emailed is set on the Settings tab.</p>
+          <div class="vr-filter dm-filters">
+            <input type="search" id="srSearch" class="admin-search" placeholder="Search name, boat, email, phone&hellip;" aria-label="Search slip requests">
+            <select id="srStatus" class="admin-search" aria-label="Status">
+              <option value="open">New and contacted</option>
+              <option value="new">New only</option>
+              <option value="contacted">Contacted</option>
+              <option value="booked">Booked</option>
+              <option value="declined">Declined</option>
+              <option value="all">All statuses</option>
+            </select>
+            <select id="srWhen" class="admin-search" aria-label="Dates">
+              <option value="all">Any dates</option>
+              <option value="upcoming">Arriving today or later</option>
+              <option value="here">Here now (by their dates)</option>
+              <option value="past">Already left</option>
+            </select>
+            <select id="srSort" class="admin-search" aria-label="Sort">
+              <option value="recent">Newest requests first</option>
+              <option value="arrival">By arrival date</option>
+              <option value="name">By last name</option>
+              <option value="length">By boat length</option>
+            </select>
+          </div>
+          <p class="note" id="srCount" style="margin:0 0 10px"></p>
+          <div id="srList"><p class="note">Loading&hellip;</p></div>
+        </div>
+        <p class="note" style="margin-top:18px">More Dock Master tools will be added to this tab.</p>
       </div>
 
       <!-- HELP REQUESTS -->
@@ -781,9 +825,9 @@
 </footer>
 
 <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
-<script src="member-login.js?v=202612011200"></script>
-<script src="member-data.js?v=202612011200"></script>
-<script src="video-utils.js?v=202612011200"></script>
-<script src="admin.js?v=202612011200"></script>
+<script src="member-login.js?v=202612011400"></script>
+<script src="member-data.js?v=202612011400"></script>
+<script src="video-utils.js?v=202612011400"></script>
+<script src="admin.js?v=202612011400"></script>
 </body>
 </html>

@@ -2250,3 +2250,18 @@ html[data-buttons="square"] { --btn-radius: 3px; }
 .rq-done .icon { font-size: 2.4rem; }
 .rq-done h2 { color: var(--navy); margin: 6px 0 10px; }
 @media (max-width: 560px) { .rq-dims { grid-template-columns: 1fr 1fr 1fr; gap: 10px; } }
+
+/* Admin: Dock Master tab */
+.dm-section { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px 22px; }
+.dm-section-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.dm-section-head h3 { margin: 0; color: var(--navy); }
+.dm-head-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.dm-filters .admin-search { margin-bottom: 10px; }
+.dm-filters input[type="search"] { flex: 1 1 240px; max-width: 360px; }
+.dm-filters select { flex: 0 1 auto; width: auto; }
+.dm-boat { font-style: italic; }
+.dm-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 8px 0 2px; font-size: .92rem; }
+.dm-repeat { margin-left: 8px; border: 1px solid var(--line); background: #f3f6f9; color: var(--navy); border-radius: 9px; font-size: .75rem; font-weight: 700; padding: 1px 8px; cursor: pointer; }
+.dm-repeat:hover { border-color: var(--gold); }
+@media (max-width: 560px) { .dm-section { padding: 16px 12px; } .dm-filters select, .dm-filters input[type="search"] { flex: 1 1 100%; max-width: none; } }
+.help-declined { background: #eceff2; color: #56616c; }

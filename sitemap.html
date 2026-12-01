@@ -6,8 +6,8 @@
 <title>Site Map | New Bern Grand Marina</title>
 <meta name="description" content="Every page of the New Bern Grand Marina website and what it does.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=202612011200">
-<script src="site-look.js?v=202612011200"></script>
+<link rel="stylesheet" href="style.css?v=202612011400">
+<script src="site-look.js?v=202612011400"></script>
 <style>
   .sm-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 18px; }
   .sm-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.88rem; color: var(--muted); }
@@ -414,12 +414,18 @@
         'Write an announcement with a live preview, and send it to all owners, voting slips, chosen docks or slips, cruisers or employees.',
         'Add a button to an event or the Member Portal; for a vote, tick "Let owners vote right from the email".',
         'Send a test first; see who clicked; Resume if the daily email limit paused sending.'] },
+      { name: 'Dock Master', url: 'admin.html#dockmaster', icon: 'anchor', points: [
+        'Slip Requests: everyone who has sent the Request a Slip form, with their boat, dates, plans, email and phone.',
+        'Search by name, boat, email, phone or plans; filter by status or dates; sort by newest, arrival, name or boat length.',
+        'Mark each request New, Contacted, Booked or Declined and keep office notes; see when someone has asked before; download the list.',
+        'The tab shows how many new requests are waiting. More dock master tools will be added here.'] },
       { name: 'Activity Log', url: 'admin.html', icon: 'list', points: [
         'Who did what and when: logins, votes, changes to events, documents and members.',
         'Search the log and see totals.'], children: [
         { name: 'Visit Replay', url: 'replay.html', icon: 'play', points: [
           'Steps through one slip’s activity on one day, showing the page they were on.'] }] },
       { name: 'Settings', url: 'admin.html#settings', icon: 'star', points: [
+        'Request a Slip emails: the address (or addresses) new slip requests are emailed to.',
         'Website colors: choose one of six styles for every page (Classic Navy & Gold, Coastal Teal & Sand, Harbor Sunset, Nautical Red, Modern Slate, Evergreen).',
         'Headings: Modern or Classic lettering for page titles and the marina name. Buttons: pill, rounded or square.',
         'Home page main photo: upload a new photo or pick one from the Gallery, slide to show more of the top or bottom, or go back to the original.',
@@ -508,7 +514,7 @@
     'members:Cast Your Vote': [1640, 545, 5, 'vote'], 'members:Reset Password': [1190, 190, -6, 'form'], 'members:Email link opener': [1435, 620, 2, 'link'],
     'members:Document Review': [1840, 170, 4, 'docs'], 'members:Gallery': [1860, 470, -3, 'gallery'], 'members:Marina Chat': [1220, 600, 3, 'text'], 'members:Harbor Hunt vs. the Computer': [1905, 365, -3, 'cards'],
     'admin:Current Events': [1345, 885, -1, 'dash'], 'admin:Documents': [1545, 825, 4, 'docs'], 'admin:Gallery': [1735, 885, -3, 'gallery'], 'admin:Gallery Review': [1935, 860, 4, 'gallery'],
-    'admin:Members': [1300, 1095, 3, 'table'], 'admin:Email Members': [1515, 1075, -2, 'email'], 'admin:Activity Log': [1725, 1120, 2, 'log'],
+    'admin:Members': [1300, 1095, 3, 'table'], 'admin:Email Members': [1515, 1075, -2, 'email'], 'admin:Dock Master': [1620, 960, 3, 'table'], 'admin:Activity Log': [1725, 1120, 2, 'log'],
     'admin:Visit Replay': [1885, 1010, -5, 'replay'], 'admin:Help': [1150, 965, 4, 'help'], 'admin:Settings': [1180, 1180, 2, 'form'], 'admin:Development Setup': [1120, 1140, -3, 'text'],
     'board:Board': [330, 1125, -3, 'board'], 'board:Minutes Editor': [560, 1180, 4, 'editor']
   };
@@ -607,7 +613,7 @@
     ['members:Event page', 'members:Poker Run'], ['members:Reset Password', 'members:Member Portal'], ['members:Email link opener', 'members:Event page'],
     ['admin:Email Members', 'members:Email link opener'], ['admin:Email Members', 'members:Cast Your Vote'], ['members:Cast Your Vote', 'members:Event page'],
     ['admin:Documents', 'members:Document Review'], ['members:Member Portal', 'admin:Current Events'], ['admin:Activity Log', 'admin:Visit Replay'],
-    ['admin:Current Events', 'admin:Documents'], ['admin:Documents', 'admin:Gallery'], ['admin:Gallery', 'admin:Gallery Review'], ['members:Gallery', 'admin:Gallery Review'], ['public:Gallery', 'members:Gallery'], ['members:Member Portal', 'members:Marina Chat'], ['members:Member Portal', 'members:Harbor Hunt vs. the Computer'], ['admin:Current Events', 'admin:Members'], ['admin:Members', 'admin:Email Members'],
+    ['admin:Current Events', 'admin:Documents'], ['admin:Documents', 'admin:Gallery'], ['admin:Gallery', 'admin:Gallery Review'], ['members:Gallery', 'admin:Gallery Review'], ['public:Gallery', 'members:Gallery'], ['members:Member Portal', 'members:Marina Chat'], ['members:Member Portal', 'members:Harbor Hunt vs. the Computer'], ['admin:Current Events', 'admin:Members'], ['admin:Members', 'admin:Email Members'], ['admin:Email Members', 'admin:Dock Master'],
     ['admin:Email Members', 'admin:Activity Log'], ['admin:Members', 'admin:Help'], ['admin:Help', 'admin:Settings'], ['admin:Help', 'admin:Development Setup'], ['members:Member Portal', 'board:Board'], ['board:Board', 'board:Minutes Editor']
   ];
   var L = function (cls) { return '<div class="w-ln' + (cls ? ' ' + cls : '') + '"></div>'; };
@@ -815,7 +821,7 @@
 
   // Clicking a screen opens a larger copy of it, showing the real page, right beside the screen.
   var openKey = null;
-  var ADMIN_TAB = { 'Current Events': 'events', Documents: 'docs', Gallery: 'gallery', Members: 'members', 'Email Members': 'email', 'Activity Log': 'log', Settings: 'settings', Help: 'help' };
+  var ADMIN_TAB = { 'Current Events': 'events', Documents: 'docs', Gallery: 'gallery', Members: 'members', 'Email Members': 'email', 'Dock Master': 'dockmaster', 'Activity Log': 'log', Settings: 'settings', Help: 'help' };
   function shotUrl(e) {
     if (e.g.id === 'admin' && e.p.url.indexOf('admin.html') === 0) return 'admin.html#' + (ADMIN_TAB[e.p.name] || 'events');
     return e.p.url;
@@ -943,6 +949,6 @@
   start();
 })();
 </script>
-<script src="member-login.js?v=202612011200"></script>
+<script src="member-login.js?v=202612011400"></script>
 </body>
 </html>
