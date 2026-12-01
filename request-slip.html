@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Request a Slip | New Bern Grand Marina</title>
+<meta name="description" content="Request a slip at New Bern Grand Marina in downtown New Bern, NC. Tell us about your boat and your dates and the marina office will get back to you.">
+<link rel="stylesheet" href="style.css?v=202612011200">
+<script src="site-look.js?v=202612011200"></script>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="container">
+    <div>134 Craven St, New Bern, NC 28560 &nbsp;<span class="sep">|</span>&nbsp; Open Daily 8:30 AM &ndash; 5:00 PM</div>
+    <div><a href="tel:+12526380318">(252) 638-0318</a> <span class="sep">|</span> <a href="mailto:newberngrand@f3marina.com">newberngrand@f3marina.com</a></div>
+  </div>
+</div>
+
+<header class="site-header">
+  <div class="container nav-wrap">
+    <a href="index.html" class="brand">
+      <img src="images/logo.png" alt="New Bern Grand Marina logo">
+      <span class="brand-text">
+        <span class="name">New Bern Grand Marina</span>
+        <span class="tag">Downtown New Bern, NC</span>
+      </span>
+    </a>
+    <button class="nav-toggle" aria-label="Toggle menu" onclick="document.querySelector('.main-nav').classList.toggle('open')">&#9776;</button>
+    <nav class="main-nav">
+      <a href="index.html">Home</a>
+      <a href="about.html">About</a>
+      <a href="rates.html">Rates &amp; Amenities</a>
+      <a href="marina-map.html">Marina Map</a>
+      <a href="gallery.html">Gallery</a>
+      <a href="documents.html">Documents</a>
+      <a href="contact.html">Contact</a>
+      <a href="member-portal.html" id="memberLoginTrigger" class="member-login-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        Marina Login
+      </a>
+      <a href="request-slip.html" class="btn btn-gold nav-cta">Request a Slip</a>
+    </nav>
+  </div>
+</header>
+
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow">Come Aboard</div>
+    <h1>Request a Slip</h1>
+    <p>Tell us about your boat and your plans. The marina office will check availability and get back to you.</p>
+  </div>
+</div>
+
+<section>
+  <div class="container">
+    <div class="rq-wrap">
+      <form class="portal-card admin-form" id="rqForm" novalidate>
+        <div class="admin-grid">
+          <label><span>Last Name <span class="rq-req">*</span></span>
+            <input type="text" id="rqLast" maxlength="80" autocomplete="family-name" required>
+          </label>
+          <label><span>First Name <span class="rq-req">*</span></span>
+            <input type="text" id="rqFirst" maxlength="80" autocomplete="given-name" required>
+          </label>
+          <label class="full">Tell us your plans
+            <textarea id="rqPlans" rows="4" maxlength="4000" placeholder="For example: passing through on the ICW, staying for the holidays, looking for a long-term slip&hellip;"></textarea>
+          </label>
+          <label class="full">Vessel Name
+            <input type="text" id="rqVessel" maxlength="120">
+          </label>
+          <div class="full rq-dims">
+            <label><span>Length <span class="rq-req">*</span></span>
+              <input type="text" id="rqLength" maxlength="30" placeholder="e.g. 42 ft" required>
+            </label>
+            <label>Beam
+              <input type="text" id="rqBeam" maxlength="30" placeholder="e.g. 14 ft">
+            </label>
+            <label>Draft
+              <input type="text" id="rqDraft" maxlength="30" placeholder="e.g. 5 ft">
+            </label>
+          </div>
+          <label><span>Email <span class="rq-req">*</span></span>
+            <input type="email" id="rqEmail" maxlength="254" autocomplete="email" required>
+          </label>
+          <label><span>Phone <span class="rq-req">*</span></span>
+            <input type="tel" id="rqPhone" maxlength="40" autocomplete="tel" required>
+          </label>
+          <label><span>Estimated Arrival <span class="rq-req">*</span></span>
+            <input type="date" id="rqArrive" required>
+          </label>
+          <label>Estimated Departure
+            <input type="date" id="rqDepart">
+          </label>
+          <label class="rq-hp" aria-hidden="true">Leave this empty <input type="text" id="rqWebsite" tabindex="-1" autocomplete="off"></label>
+        </div>
+        <p class="member-login-error" id="rqError" role="alert" hidden></p>
+        <div class="rq-actions">
+          <button type="submit" class="btn btn-gold" id="rqSend">Send Request</button>
+          <span class="note"><span class="rq-req">*</span> required</span>
+        </div>
+        <p class="note" style="margin:14px 0 0">Sending a request doesn&rsquo;t book a slip. We&rsquo;ll confirm availability by email or phone. Questions? Call (252) 638-0318.</p>
+      </form>
+      <div class="portal-card rq-done" id="rqDone" hidden>
+        <div class="icon">&#9875;</div>
+        <h2>Thanks, <span id="rqDoneName"></span>!</h2>
+        <p>Your slip request is on its way to the marina office. We&rsquo;ll be in touch soon at <strong id="rqDoneEmail"></strong>.</p>
+        <p class="note">Need an answer today? Call us at <a href="tel:+12526380318">(252) 638-0318</a>, 8:30 AM &ndash; 5:00 PM.</p>
+        <a href="index.html" class="btn btn-gold" style="margin-top:10px">Back to Home</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="alt">
+  <div class="container section-head">
+    <div class="eyebrow">Prefer to Talk It Through?</div>
+    <h2>Reach the Harbormaster Directly</h2>
+  </div>
+  <div class="container grid-3">
+    <a href="tel:+12526380318" class="card" style="text-decoration:none;">
+      <div class="icon">&#128222;</div>
+      <h3>Call</h3>
+      <p>(252) 638-0318</p>
+    </a>
+    <a href="mailto:newberngrand@f3marina.com" class="card" style="text-decoration:none;">
+      <div class="icon">&#9993;</div>
+      <h3>Email</h3>
+      <p>newberngrand@f3marina.com</p>
+    </a>
+    <div class="card">
+      <div class="icon">&#128337;</div>
+      <h3>Hours</h3>
+      <p>Everyday, 8:30 AM &ndash; 5:00 PM</p>
+    </div>
+  </div>
+</section>
+
+<footer class="site-footer">
+  <div class="container footer-grid">
+    <div>
+      <h4>New Bern Grand Marina</h4>
+      <p>134 Craven St, New Bern, NC 28560<br>Marina location: 134 Craven St</p>
+      <p>Open Daily 8:30 AM &ndash; 5:00 PM</p>
+    </div>
+    <div>
+      <h4>Quick Links</h4>
+      <a class="flink" href="about.html">About</a>
+      <a class="flink" href="rates.html">Rates &amp; Amenities</a>
+      <a class="flink" href="amenities.html">Docks &amp; Amenities</a>
+      <a class="flink" href="marina-map.html">Marina Map</a>
+      <a class="flink" href="gallery.html">Gallery</a>
+      <a class="flink" href="documents.html">Documents</a>
+      <a class="flink" href="request-slip.html">Request a Slip</a>
+      <a class="flink" href="contact.html">Contact Us</a>
+    </div>
+    <div>
+      <h4>Get In Touch</h4>
+      <a class="flink" href="tel:+12526380318">(252) 638-0318</a>
+      <a class="flink" href="mailto:newberngrand@f3marina.com">newberngrand@f3marina.com</a>
+      <a class="flink" href="https://visitnewbern.com/" target="_blank" rel="noopener">Explore New Bern</a>
+    </div>
+  </div>
+  <div class="container footer-bottom">
+    <div>&copy; <span id="year"></span> New Bern Grand Marina. All rights reserved.</div>
+    <div>Site content last updated 2026.</div>
+  </div>
+</footer>
+
+<nav class="mobile-action-bar" aria-label="Quick actions">
+  <a href="tel:+12526380318">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+    <span>Call</span>
+  </a>
+  <a href="marina-map.html">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+    <span>Map</span>
+  </a>
+  <a href="index.html#bridge">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 7.76a6 6 0 0 0 0 8.49M19.07 4.93a10 10 0 0 1 0 14.14M4.93 4.93a10 10 0 0 0 0 14.14"/></svg>
+    <span>Bridge</span>
+  </a>
+  <a href="request-slip.html" class="primary">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="3"/><path d="M12 22V8"/><path d="M5 12H2a10 10 0 0 0 20 0h-3"/></svg>
+    <span>Request</span>
+  </a>
+</nav>
+<script>document.getElementById('year').textContent = new Date().getFullYear();</script>
+<script src="member-login.js?v=202612011200"></script>
+<script src="request-slip.js?v=202612011200"></script>
+</body>
+</html>

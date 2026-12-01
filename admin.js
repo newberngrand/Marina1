@@ -1208,6 +1208,30 @@
   var ST_KEYS = { theme: 'site_theme', font: 'site_font', buttons: 'site_buttons', hero: 'hero_image', heroPos: 'hero_position' };
 
   function setupSettings() {
+    // Request a Slip emails: where the public slip request form is sent.
+    function rqList(v) { return v.split(/[,;\s]+/).map(function (x) { return x.trim(); }).filter(Boolean); }
+    function rqLoad() {
+      sb.from('site_settings').select('key, value').in('key', ['slip_request_email', 'help_notify_email']).then(function (r) {
+        var m = {}; (r.data || []).forEach(function (x) { m[x.key] = x.value; });
+        $('rqNotify').value = m.slip_request_email || '';
+        $('rqNotifyDone').textContent = m.slip_request_email ? '' :
+          (m.help_notify_email ? 'Not set, so requests go to the Help Requests default address (' + m.help_notify_email + ').' : 'Not set: slip requests won’t be emailed until you add an address.');
+      });
+    }
+    $('rqSettings').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var list = rqList($('rqNotify').value);
+      var bad = list.filter(function (x) { return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x); });
+      if (bad.length) { $('rqNotifyDone').textContent = 'This doesn’t look like an email address: ' + bad.join(', '); return; }
+      $('rqNotifyDone').textContent = 'Saving…';
+      sb.from('site_settings').upsert([{ key: 'slip_request_email', value: list.join(', ') }]).then(function (r) {
+        if (r.error) { $('rqNotifyDone').textContent = 'Couldn’t save: ' + r.error.message; return; }
+        $('rqNotify').value = list.join(', ');
+        if (list.length) $('rqNotifyDone').textContent = 'Saved. Slip requests now go to ' + list.join(', ') + '.';
+        else rqLoad();
+      });
+    });
+    rqLoad();
     $('stThemes').addEventListener('click', function (e) { var b = e.target.closest('[data-theme]'); if (b) { stCur.theme = b.getAttribute('data-theme'); stRender(); } });
     $('stFonts').addEventListener('click', function (e) { var b = e.target.closest('[data-font]'); if (b) { stCur.font = b.getAttribute('data-font'); stRender(); } });
     $('stButtons').addEventListener('click', function (e) { var b = e.target.closest('[data-btn]'); if (b) { stCur.buttons = b.getAttribute('data-btn'); stRender(); } });
@@ -1258,7 +1282,7 @@
     var theme = stCur.theme || 'classic', font = stCur.font || 'sans', btn = stCur.buttons || 'pill';
     $('stThemes').innerHTML = ST_THEMES.map(function (t) {
       return '<button type="button" class="st-theme' + (theme === t.id ? ' sel' : '') + '" data-theme="' + t.id + '" aria-pressed="' + (theme === t.id) + '">' +
-        '<span class="st-theme-top" style="background:linear-gradient(120deg,' + t.c[0] + ',' + t.c[1] + ')"><i style="background:' + t.c[2] + ';color:' + (t.id === 'nautical' || t.id === 'slate' ? '#fff' : t.c[0]) + '">Reserve</i></span>' +
+        '<span class="st-theme-top" style="background:linear-gradient(120deg,' + t.c[0] + ',' + t.c[1] + ')"><i style="background:' + t.c[2] + ';color:' + (t.id === 'nautical' || t.id === 'slate' ? '#fff' : t.c[0]) + '">Request</i></span>' +
         '<span class="st-theme-swatch">' + t.c.map(function (c) { return '<span style="background:' + c + '"></span>'; }).join('') + '</span>' +
         '<span class="st-theme-name">' + D.esc(t.name) + '<small>' + D.esc(t.note) + '</small></span></button>';
     }).join('');
@@ -1266,7 +1290,7 @@
       return '<button type="button" class="st-choice' + (font === f.id ? ' sel' : '') + '" data-font="' + f.id + '" aria-pressed="' + (font === f.id) + '"><span class="st-sample" style="font-family:' + f.font + '">New Bern Grand</span>' + f.name + '</button>';
     }).join('');
     $('stButtons').innerHTML = ST_BUTTONS.map(function (b) {
-      return '<button type="button" class="st-choice' + (btn === b.id ? ' sel' : '') + '" data-btn="' + b.id + '" aria-pressed="' + (btn === b.id) + '"><span class="st-btnsample" style="border-radius:' + b.r + '">Reserve a Slip</span><br>' + b.name + '</button>';
+      return '<button type="button" class="st-choice' + (btn === b.id ? ' sel' : '') + '" data-btn="' + b.id + '" aria-pressed="' + (btn === b.id) + '"><span class="st-btnsample" style="border-radius:' + b.r + '">Request a Slip</span><br>' + b.name + '</button>';
     }).join('');
     var pos = stCur.heroPos === '' || stCur.heroPos == null ? 87 : +stCur.heroPos;
     $('stHeroPos').value = pos;
@@ -1982,7 +2006,7 @@
       ['video_added', 'Gallery video added'], ['video_updated', 'Gallery video updated'], ['video_deleted', 'Gallery video removed']
     ]],
     ['Public website', [
-      ['page_view', 'Page view'], ['slip_search', 'Slip finder search'], ['reserve_click', 'Reserve button click'], ['video_play', 'Video played']
+      ['page_view', 'Page view'], ['slip_search', 'Slip finder search'], ['reserve_click', 'Request a Slip button click'], ['video_play', 'Video played']
     ]]
   ];
   var LOG_LABEL = {};
@@ -2028,7 +2052,7 @@
         card('Page views', num(s.views_today) + ' <small>today</small>', num(s.views_7d) + ' in 7 days &middot; ' + num(s.views_30d) + ' in 30 days &middot; ' + num(s.views_all) + ' total') +
         card('Visitors', num(s.visitors_30d), 'different browsers in 30 days') +
         card('Slip finder searches', num(s.searches_30d), 'in 30 days &middot; ' + num(s.searches_all) + ' total') +
-        card('Reserve button clicks', num(s.reserve_30d), 'in 30 days &middot; ' + num(s.reserve_all) + ' total') +
+        card('Request a Slip clicks', num(s.reserve_30d), 'in 30 days &middot; ' + num(s.reserve_all) + ' total') +
         card('Member logins', num(s.logins_30d), num(s.members_30d) + ' different slips in 30 days') +
         card('Failed logins', num(s.failed_30d), 'in 30 days') +
         '<form class="stat-card replay-card" id="replayForm">' +

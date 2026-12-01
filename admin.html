@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin | New Bern Grand Marina</title>
 <meta name="robots" content="noindex, nofollow">
-<link rel="stylesheet" href="style.css?v=202611261853">
-<script src="site-look.js?v=202611261853"></script>
+<link rel="stylesheet" href="style.css?v=202612011200">
+<script src="site-look.js?v=202612011200"></script>
 </head>
 <body data-member-portal>
 
@@ -76,7 +76,16 @@
           <h2>Settings</h2>
           <a href="index.html" target="_blank" rel="noopener" class="btn-sm">View the website &#8599;</a>
         </div>
-        <p class="note" style="margin-top:-6px">Choices show on this page right away so you can try them. Press <strong>Save settings</strong> to use them on the whole website for everyone.</p>
+        <form class="portal-card admin-form st-section" id="rqSettings">
+          <h3>Request a Slip emails</h3>
+          <p class="note" style="margin:0 0 10px">Where requests from the <a href="request-slip.html" target="_blank" rel="noopener">Request a Slip</a> form are emailed. Add more than one address by separating them with commas. Replying to a request email goes straight to the boater.</p>
+          <label>Send slip requests to
+            <input type="text" id="rqNotify" maxlength="500" placeholder="e.g. newberngrand@f3marina.com" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="portal-actions" style="margin-top:10px"><button type="submit" class="btn-sm btn-primary-sm">Save email</button> <span class="note" id="rqNotifyDone"></span></div>
+        </form>
+        <h3 style="margin:22px 0 4px;color:var(--navy)">Website look</h3>
+        <p class="note" style="margin-top:0">Choices show on this page right away so you can try them. Press <strong>Save settings</strong> to use them on the whole website for everyone.</p>
         <div class="portal-card st-section">
           <h3>Website colors</h3>
           <p class="note" style="margin:0">One color style for every page: the header, buttons, page banners and footer.</p>
@@ -89,7 +98,7 @@
         </div>
         <div class="portal-card st-section">
           <h3>Buttons</h3>
-          <p class="note" style="margin:0">The shape of buttons such as Reserve a Slip.</p>
+          <p class="note" style="margin:0">The shape of buttons such as Request a Slip.</p>
           <div class="st-choices" id="stButtons"></div>
         </div>
         <div class="portal-card st-section">
@@ -772,9 +781,9 @@
 </footer>
 
 <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
-<script src="member-login.js?v=202611261853"></script>
-<script src="member-data.js?v=202611261853"></script>
-<script src="video-utils.js?v=202611261853"></script>
-<script src="admin.js?v=202611261853"></script>
+<script src="member-login.js?v=202612011200"></script>
+<script src="member-data.js?v=202612011200"></script>
+<script src="video-utils.js?v=202612011200"></script>
+<script src="admin.js?v=202612011200"></script>
 </body>
 </html>

@@ -451,11 +451,11 @@
   }
 
   document.addEventListener('DOMContentLoaded', function () {
-    // Public counts: every page view, Reserve button clicks, slip-finder searches.
+    // Public counts: every page view, Request a Slip button clicks, slip-finder searches.
     track('page_view', { type: 'page', label: document.title });
     document.addEventListener('click', function (e) {
-      var a = e.target.closest && e.target.closest('a[href*="marinago.com"]');
-      if (a) track('reserve_click', { type: 'link', label: (a.textContent || '').trim().slice(0, 80) || 'Reserve' });
+      var a = e.target.closest && e.target.closest('a[href*="marinago.com"], a[href^="request-slip.html"]');
+      if (a) track('reserve_click', { type: 'link', label: (a.textContent || '').trim().slice(0, 80) || 'Request a Slip' });
     }, true);
     window.addEventListener('slipsearch', function (e) {
       var d = e.detail || {};

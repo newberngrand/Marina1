@@ -6,8 +6,8 @@
 <title>Site Map | New Bern Grand Marina</title>
 <meta name="description" content="Every page of the New Bern Grand Marina website and what it does.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=202611261853">
-<script src="site-look.js?v=202611261853"></script>
+<link rel="stylesheet" href="style.css?v=202612011200">
+<script src="site-look.js?v=202612011200"></script>
 <style>
   .sm-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 18px; }
   .sm-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.88rem; color: var(--muted); }
@@ -180,7 +180,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
         Marina Login
       </a>
-      <a href="https://customer.marinago.com/fss2zz08/public" class="btn btn-gold nav-cta" target="_blank" rel="noopener">Reserve a Slip</a>
+      <a href="request-slip.html" class="btn btn-gold nav-cta">Request a Slip</a>
     </nav>
   </div>
 </header>
@@ -259,7 +259,7 @@
       <a class="flink" href="marina-map.html">Marina Map</a>
       <a class="flink" href="gallery.html">Gallery</a>
       <a class="flink" href="documents.html">Documents</a>
-      <a class="flink" href="reservations.html">Reservations</a>
+      <a class="flink" href="request-slip.html">Request a Slip</a>
       <a class="flink" href="contact.html">Contact Us</a>
     </div>
     <div>
@@ -309,7 +309,7 @@
       { name: 'Home', url: 'index.html', icon: 'home', points: [
         'The front page: welcome, photos and what makes the marina special.',
         'Drawbridge information (Alfred A. Cunningham bridge clearance and schedule) under "Know Before You Go".',
-        'Buttons to reserve a slip and get in touch.'] },
+        'Buttons to request a slip and get in touch.'] },
       { name: 'About', url: 'about.html', icon: 'info', points: [
         'The marina’s history and setting where the Neuse and Trent Rivers meet.',
         'Nearby Union Point Park and downtown New Bern within walking distance.'] },
@@ -329,8 +329,9 @@
       { name: 'Documents', url: 'documents.html', icon: 'doc', points: [
         'Documents the board has marked Public: permits, licenses, marina rules and forms.',
         'Members-only and board documents never appear here.'] },
-      { name: 'Reservations', url: 'reservations.html', icon: 'cal', points: [
-        'Reserve a slip through the MarinaGo customer portal.',
+      { name: 'Request a Slip', url: 'request-slip.html', icon: 'cal', points: [
+        'A form to request a slip: name, plans, vessel name, length, beam, draft, email, phone and estimated arrival and departure dates.',
+        'Each request is emailed to the address set on the Admin page (Settings tab), and replying goes straight to the boater.',
         'Or reach the harbormaster directly.'] },
       { name: 'Contact', url: 'contact.html', icon: 'phone', points: [
         'Phone, email, address and office hours.'] }
@@ -501,7 +502,7 @@
   var W = 2900, H = 1960;
   var SPOT = {
     'public:Home': [640, 520, -2, 'home', 1], 'public:About': [370, 330, 4, 'text'], 'public:Documents': [650, 245, -3, 'docs'],
-    'public:Gallery': [915, 330, 3, 'gallery'], 'public:Reservations': [285, 575, -5, 'form'], 'public:Contact': [355, 815, 3, 'contact'],
+    'public:Gallery': [915, 330, 3, 'gallery'], 'public:Request a Slip': [285, 575, -5, 'form'], 'public:Contact': [355, 815, 3, 'contact'],
     'public:Rates & Amenities': [630, 840, -2, 'table'], 'public:Docks & Amenities': [880, 990, 4, 'text'], 'public:Marina Map': [930, 705, 2, 'map'],
     'members:Member Portal': [1300, 430, -2, 'portal'], 'members:Event page': [1505, 250, 3, 'event'], 'members:Poker Run': [1715, 345, -4, 'cards'],
     'members:Cast Your Vote': [1640, 545, 5, 'vote'], 'members:Reset Password': [1190, 190, -6, 'form'], 'members:Email link opener': [1435, 620, 2, 'link'],
@@ -600,7 +601,7 @@
   }
   // Routes between pages that link to each other.
   var ROUTES = [
-    ['public:Home', 'public:About'], ['public:Home', 'public:Documents'], ['public:Home', 'public:Gallery'], ['public:Home', 'public:Reservations'],
+    ['public:Home', 'public:About'], ['public:Home', 'public:Documents'], ['public:Home', 'public:Gallery'], ['public:Home', 'public:Request a Slip'],
     ['public:Home', 'public:Contact'], ['public:Home', 'public:Rates & Amenities'], ['public:Home', 'public:Marina Map'], ['public:Rates & Amenities', 'public:Docks & Amenities'],
     ['public:Home', 'members:Member Portal'], ['members:Member Portal', 'members:Event page'],
     ['members:Event page', 'members:Poker Run'], ['members:Reset Password', 'members:Member Portal'], ['members:Email link opener', 'members:Event page'],
@@ -942,6 +943,6 @@
   start();
 })();
 </script>
-<script src="member-login.js?v=202611261853"></script>
+<script src="member-login.js?v=202612011200"></script>
 </body>
 </html>
