@@ -321,12 +321,7 @@
         'What’s included with a stay.'] },
       { name: 'Marina Map', url: 'marina-map.html', icon: 'map', points: [
         'The slip map of the whole marina.',
-        'Slip finder: type a dock and slip (for example B23) to highlight it on the map.',
-        'Link to the 3D walk of the docks.'], children: [
-        { name: 'Walk the Docks in 3D', url: 'dock-walk.html', icon: 'cube', points: [
-          'A walkable 3D model of the marina built from the slip map.',
-          'Drag (or swipe) to look around and walk the docks to find a slip.',
-          'Has ambient sound, which stops when you leave the page; HD mode on desktops.'] }] },
+        'Slip finder: type a dock and slip (for example B23) to highlight it on the map.'] },
       { name: 'Gallery', url: 'gallery.html', icon: 'image', points: [
         'Photos and videos of the marina and downtown.',
         'Click a photo to see it full size; arrows or swipe move between photos.',
@@ -508,7 +503,6 @@
     'public:Home': [640, 520, -2, 'home', 1], 'public:About': [370, 330, 4, 'text'], 'public:Documents': [650, 245, -3, 'docs'],
     'public:Gallery': [915, 330, 3, 'gallery'], 'public:Reservations': [285, 575, -5, 'form'], 'public:Contact': [355, 815, 3, 'contact'],
     'public:Rates & Amenities': [630, 840, -2, 'table'], 'public:Docks & Amenities': [880, 990, 4, 'text'], 'public:Marina Map': [930, 705, 2, 'map'],
-    'public:Walk the Docks in 3D': [1010, 1185, -6, '3d'],
     'members:Member Portal': [1300, 430, -2, 'portal'], 'members:Event page': [1505, 250, 3, 'event'], 'members:Poker Run': [1715, 345, -4, 'cards'],
     'members:Cast Your Vote': [1640, 545, 5, 'vote'], 'members:Reset Password': [1190, 190, -6, 'form'], 'members:Email link opener': [1435, 620, 2, 'link'],
     'members:Document Review': [1840, 170, 4, 'docs'], 'members:Gallery': [1860, 470, -3, 'gallery'], 'members:Marina Chat': [1220, 600, 3, 'text'], 'members:Harbor Hunt vs. the Computer': [1905, 365, -3, 'cards'],
@@ -521,7 +515,6 @@
     { g: 'public', x: 640, y: 610, rx: 470, ry: 425, seed: 3, name: 'Public Harbor', sub: 'open to all visitors', lx: 640, ly: 395 },
     { g: 'members', x: 1520, y: 395, rx: 390, ry: 265, seed: 7, name: 'Members’ Cove', sub: 'log in to land', lx: 1500, ly: 120 },
     { g: 'admin', x: 1510, y: 1010, rx: 450, ry: 195, seed: 11, name: 'Admin Point', sub: 'board administrators', lx: 1330, ly: 770 },
-    { g: 'public', x: 1010, y: 1190, rx: 125, ry: 85, seed: 2, name: '' },
     { g: 'board', x: 445, y: 1150, rx: 250, ry: 120, seed: 5, name: 'Board Isle', sub: 'directors only', lx: 445, ly: 1040 }
   ];
   // Spread the islands out across the open water.
@@ -609,7 +602,7 @@
   var ROUTES = [
     ['public:Home', 'public:About'], ['public:Home', 'public:Documents'], ['public:Home', 'public:Gallery'], ['public:Home', 'public:Reservations'],
     ['public:Home', 'public:Contact'], ['public:Home', 'public:Rates & Amenities'], ['public:Home', 'public:Marina Map'], ['public:Rates & Amenities', 'public:Docks & Amenities'],
-    ['public:Marina Map', 'public:Walk the Docks in 3D'], ['public:Home', 'members:Member Portal'], ['members:Member Portal', 'members:Event page'],
+    ['public:Home', 'members:Member Portal'], ['members:Member Portal', 'members:Event page'],
     ['members:Event page', 'members:Poker Run'], ['members:Reset Password', 'members:Member Portal'], ['members:Email link opener', 'members:Event page'],
     ['admin:Email Members', 'members:Email link opener'], ['admin:Email Members', 'members:Cast Your Vote'], ['members:Cast Your Vote', 'members:Event page'],
     ['admin:Documents', 'members:Document Review'], ['members:Member Portal', 'admin:Current Events'], ['admin:Activity Log', 'admin:Visit Replay'],
