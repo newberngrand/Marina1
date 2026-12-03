@@ -2000,6 +2000,8 @@
       ['view_admin', 'Opened admin page'],
       ['event_created', 'Event created'], ['event_updated', 'Event updated'], ['event_deleted', 'Event deleted'],
       ['document_uploaded', 'Document uploaded'], ['document_updated', 'Document updated'], ['document_deleted', 'Document deleted'], ['minutes_deleted', 'Minutes deleted (under review)'],
+      ['registry_created', 'Registry started'], ['registry_updated', 'Registry updated'], ['registry_deleted', 'Registry deleted'],
+      ['slip_file_added', 'Slip file added'], ['slip_file_updated', 'Slip file note changed'], ['slip_file_deleted', 'Slip file deleted'],
       ['member_added', 'Slip added'], ['member_updated', 'Slip updated'], ['member_note_changed', 'Admin note changed'],
       ['password_set', 'Password set by admin'], ['ineligible_marked', 'Marked ineligible'], ['ineligible_removed', 'Eligibility restored'],
       ['announcement_sent', 'Email sent to members'], ['photo_added', 'Gallery photo added'], ['photo_updated', 'Gallery photo updated'], ['photo_deleted', 'Gallery photo deleted'],
@@ -2133,6 +2135,8 @@
       if ('can_vote' in d) parts.push(d.can_vote ? 'Voting on' : 'Voting off');
       return parts.join('; ');
     }
+    if (/^registry_/.test(x.action)) return d.initials ? 'Initials ' + d.initials : '';
+    if (/^slip_file_/.test(x.action)) return (d.kind === 'photo' ? 'Photo: ' : 'Document: ') + (d.file || '');
     if (x.action === 'minutes_deleted') return (d.written_by ? 'Written by slip ' + d.written_by : d.uploaded_by ? 'Uploaded by slip ' + d.uploaded_by : '') + (d.as_admin ? ' (deleted as admin)' : '');
     if ('active' in d) parts.push(d.active ? 'Made active' : 'Made inactive');
     if ('visible' in d) parts.push(d.visible ? 'Shown' : 'Hidden');
@@ -2197,9 +2201,12 @@
     return Promise.all([
       sb.from('members').select('slip, owner_name, email, active, is_admin, admin_rights, is_board, board_name, can_vote, user_id, member_class'),
       sb.from('member_notes').select('slip, note'),
-      sb.from('member_certificates').select('slip, storage_path, thumb_path, uploaded_at, uploaded_by, uploaded_by_owner')
+      sb.from('member_certificates').select('slip, storage_path, thumb_path, uploaded_at, uploaded_by, uploaded_by_owner'),
+      sb.from('slip_registry').select('*')
     ]).then(function (r) {
       if (r[0].error) return;
+      memReg = {};
+      (r[3].data || []).forEach(function (x) { memReg[x.slip] = x; });
       memCerts = {};
       (r[2].data || []).forEach(function (c) { memCerts[c.slip] = c; });
       memNotes = {};
@@ -2207,7 +2214,7 @@
       memRows = r[0].data.sort(function (a, b) { return a.slip.localeCompare(b.slip, undefined, { numeric: true }); });
       var voting = memRows.filter(function (m) { return m.active && m.can_vote && !m.is_admin; }).length;
       var noEmail = memRows.filter(function (m) { return !m.is_admin && !m.email; }).length;
-      $('memCount').textContent = memRows.filter(function (m) { return !m.is_admin; }).length + ' slips on file · ' + voting + ' voting · ' + noEmail + ' with no email. Click Edit to change an owner, email, note, status or password.';
+      $('memCount').textContent = memRows.filter(function (m) { return !m.is_admin; }).length + ' slips on file · ' + voting + ' voting · ' + noEmail + ' with no email. Click Registry to see or change a slip’s owners, registry, certificate, files, status or password.';
       drawMembers();
     });
   }
@@ -2237,18 +2244,20 @@
       if (show === 'admins' && !m.is_admin && !m.admin_rights) return false;
       if (show === 'board' && !m.is_board) return false;
       if (show.indexOf('c:') === 0 && m.member_class !== show.slice(2)) return false;
-      return !f || (m.slip + ' ' + m.owner_name + ' ' + (m.email || '') + ' ' + (memNotes[m.slip] || '')).toLowerCase().indexOf(f) !== -1;
+      var rg = memReg[m.slip], rgText = rg ? [rg.cert_number, rg.lender_name].concat((rg.owners || []).map(function (o) { return [o.name, o.email, o.phone].join(' '); })).join(' ') : '';
+      return !f || (m.slip + ' ' + m.owner_name + ' ' + (m.email || '') + ' ' + (memNotes[m.slip] || '') + ' ' + rgText).toLowerCase().indexOf(f) !== -1;
     }).map(function (m) {
       return '<tr' + (m.active ? '' : ' class="row-inactive"') + '><td><strong>' + D.esc(m.slip) + '</strong></td><td>' + D.esc(m.owner_name) +
         (memNotes[m.slip] ? '<div class="note">' + D.esc(memNotes[m.slip]) + '</div>' : '') +
         (memCerts[m.slip] ? '<div><span class="badge badge-cert" title="Membership certificate on file">Certificate</span></div>' : '') +
+        (memReg[m.slip] ? '<div class="note">Registry ' + D.esc(D.fmtDay(memReg[m.slip].updated_on)) + (memReg[m.slip].secretary_initials ? ' (' + D.esc(memReg[m.slip].secretary_initials) + ')' : '') + '</div>' : '') +
         '</td><td>' + (m.email ? D.esc(m.email) : '<em>none</em>') + '</td>' +
         '<td>' + (m.is_admin ? 'Admin' : (m.active ? 'Active' : '<span class="inactive">Inactive</span>')) +
         (!m.is_admin && !m.can_vote ? '<div class="note">Non-voting</div>' : '') +
         (m.is_board ? '<div><span class="badge badge-board">Board</span></div>' : '') +
         (m.admin_rights && !m.is_board ? '<div><span class="badge badge-admin">Admin</span></div>' : '') +
         (!m.is_admin && m.member_class && m.member_class !== 'certificated' ? '<div><span class="badge badge-class-' + m.member_class + '">' + CLASS_LABEL[m.member_class] + '</span></div>' : '') + '</td>' +
-        '<td class="row-actions"><button type="button" class="btn-sm" data-slip="' + D.esc(m.slip) + '">Edit</button></td></tr>';
+        '<td class="row-actions"><button type="button" class="btn-sm" data-slip="' + D.esc(m.slip) + '">Registry</button></td></tr>';
     }).join('') || '<tr><td colspan="5" class="note">No slips match.</td></tr>';
   }
 
@@ -2276,7 +2285,7 @@
   function openMemberForm(m) {
     memEditing = m;
     var isNew = !m;
-    $('memFormTitle').textContent = isNew ? 'Add a Slip' : 'Edit Slip ' + m.slip;
+    $('memFormTitle').textContent = isNew ? 'Add a Slip' : 'Registry – Slip ' + m.slip;
     $('memSoldTip').hidden = isNew || m.is_admin;
     $('memSlip').value = isNew ? '' : m.slip;
     $('memSlip').readOnly = !isNew;
@@ -2306,6 +2315,8 @@
     $('memSave').textContent = isNew ? 'Add Slip' : 'Save Changes';
     ['memError', 'memDone', 'memPwDone', 'memAdded'].forEach(function (id) { $(id).hidden = true; });
     $('certBox').hidden = isNew || m.is_admin;
+    $('regBox').hidden = !isNew && m.is_admin;
+    fillRegistry(isNew || m.is_admin ? null : m);
     if (!isNew) showCert(m.slip);
     $('memForm').hidden = false;
     $('memForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2407,6 +2418,252 @@
 
   var openViewer = D.openViewer;
 
+  /* ---------- Secretary's Registry (admins only) ----------
+     One entry per slip: certificate number, one line per co-owner (notice mailing address, email, phone,
+     date the address was filed and whether in writing), lender and §18.1 notice, date updated and the
+     Secretary's initials. The database keeps every earlier version and logs each change. */
+  var memReg = {}, regOrig = '', regDateTouched = false, regSlip = null, regFileRows = [];
+  function today() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function regOwnerHtml(o, i) {
+    o = o || {};
+    return '<div class="reg-owner" data-owner="' + i + '"><div class="reg-owner-top"><span>Owner ' + (i + 1) + '</span>' +
+      '<button type="button" class="btn-sm btn-danger" data-reg-remove="' + i + '">Remove</button></div><div class="admin-grid">' +
+      '<label>Name<input type="text" data-f="name" maxlength="200" value="' + D.esc(o.name || '') + '"></label>' +
+      '<label>Notice mailing address<textarea data-f="address" rows="2" maxlength="500">' + D.esc(o.address || '') + '</textarea></label>' +
+      '<label>Email<input type="text" data-f="email" maxlength="254" inputmode="email" autocomplete="off" value="' + D.esc(o.email || '') + '"></label>' +
+      '<label>Phone<input type="text" inputmode="tel" data-f="phone" maxlength="40" autocomplete="off" value="' + D.esc(o.phone || '') + '"></label>' +
+      '<label>Date the address was filed<input type="date" data-f="filed_on" value="' + D.esc(o.filed_on || '') + '"></label>' +
+      '<label class="check" style="align-self:end"><input type="checkbox" data-f="in_writing"' + (o.in_writing ? ' checked' : '') + '> Address came in writing</label>' +
+      '</div></div>';
+  }
+  function regReadOwners() {
+    return Array.prototype.map.call(document.querySelectorAll('#regOwners .reg-owner'), function (box) {
+      var o = {};
+      box.querySelectorAll('[data-f]').forEach(function (inp) {
+        var k = inp.getAttribute('data-f');
+        o[k] = inp.type === 'checkbox' ? inp.checked : inp.value.trim();
+      });
+      return o;
+    });
+  }
+  function regDrawOwners(list) {
+    $('regOwners').innerHTML = (list.length ? list : [{}]).map(regOwnerHtml).join('');
+  }
+  function regCollect() {
+    return {
+      cert_number: $('regCert').value.trim() || null,
+      owners: regReadOwners().filter(function (o) { return o.name || o.address || o.email || o.phone || o.filed_on || o.in_writing; }),
+      lender_name: $('regLender').value.trim() || null,
+      lender_address: $('regLenderAddr').value.trim() || null,
+      lender_notice: $('regNotice').checked,
+      lender_notice_date: $('regNotice').checked ? ($('regNoticeDate').value || null) : null
+    };
+  }
+  function regKey() { return JSON.stringify(regCollect()); }
+  function regDirty() { return regKey() !== regOrig; }
+  function fillRegistry(m) {
+    var r = m ? memReg[m.slip] : null;
+    regSlip = m ? m.slip : null;
+    $('regCert').value = r ? (r.cert_number || '') : '';
+    regDrawOwners(r ? (r.owners || []) : (m ? [{ name: m.owner_name || '', email: m.email || '' }] : []));
+    $('regLender').value = r ? (r.lender_name || '') : '';
+    $('regLenderAddr').value = r ? (r.lender_address || '') : '';
+    $('regNotice').checked = !!(r && r.lender_notice);
+    $('regNoticeDate').value = r ? (r.lender_notice_date || '') : '';
+    $('regNoticeDateWrap').hidden = !$('regNotice').checked;
+    $('regUpdated').value = r ? (r.updated_on || '') : '';
+    var lastInit = ''; try { lastInit = localStorage.getItem('nbg_sec_initials') || ''; } catch (e) {}
+    $('regInitials').value = r ? (r.secretary_initials || '') : lastInit;
+    regDateTouched = false;
+    $('regLast').innerHTML = r
+      ? 'Register last updated <strong>' + D.esc(D.fmtDay(r.updated_on)) + '</strong>' + (r.secretary_initials ? ' by <strong>' + D.esc(r.secretary_initials) + '</strong>' : '') +
+        ' <span class="note">(saved ' + D.esc(D.fmtWhen(r.updated_at)) + (r.updated_by ? ', slip ' + D.esc(r.updated_by) : '') + ')</span>'
+      : (m ? 'Not filled in yet. Owner 1 is taken from the slip&rsquo;s owner of record and email.' : 'Fill this in now or after adding the slip.');
+    regOrig = regKey();
+    $('regHistoryWrap').hidden = true; $('regHistory').innerHTML = '';
+    if (m) loadRegHistory(m.slip);
+    loadRegFiles(m ? m.slip : null);
+  }
+  // Checked before anything is saved; returns an error message or ''.
+  function regCheck() {
+    if (!regDirty()) return '';
+    var v = regCollect();
+    var badEmail = v.owners.filter(function (o) { return o.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(o.email); })[0];
+    if (badEmail) return 'Registry: the email for ' + (badEmail.name || 'an owner') + ' doesn’t look right.';
+    if (v.owners.some(function (o) { return !o.name; })) return 'Registry: every owner line needs a name (or remove the empty line).';
+    if (!$('regInitials').value.trim()) return 'Registry: please enter the Secretary’s initials for this update.';
+    return '';
+  }
+  function saveRegistry(slip) {
+    if (!regDirty()) return Promise.resolve(false);
+    var row = regCollect(), ini = $('regInitials').value.trim().toUpperCase();
+    row.slip = slip;
+    row.updated_on = $('regUpdated').value || today();
+    row.secretary_initials = ini;
+    try { localStorage.setItem('nbg_sec_initials', ini); } catch (e) {}
+    return sb.from('slip_registry').upsert(row).select().single().then(function (r) {
+      if (r.error) throw new Error('Registry: ' + r.error.message);
+      memReg[slip] = r.data;
+      return true;
+    });
+  }
+  function regSummary(x) {
+    var owners = (x.owners || []).map(function (o) {
+      return '<li><strong>' + D.esc(o.name || '') + '</strong>' + (o.address ? '<br>' + D.esc(o.address).replace(/\n/g, '<br>') : '') +
+        (o.email || o.phone ? '<br>' + D.esc([o.email, o.phone].filter(Boolean).join(' · ')) : '') +
+        (o.filed_on ? '<br><span class="note">Address filed ' + D.esc(D.fmtDay(o.filed_on)) + (o.in_writing ? ', in writing' : ', not in writing') + '</span>' : '') + '</li>';
+    }).join('');
+    return '<div class="note">Certificate: ' + D.esc(x.cert_number || '—') + '</div><ul style="margin:4px 0">' + (owners || '<li class="note">No owners listed</li>') + '</ul>' +
+      '<div class="note">Lender: ' + D.esc(x.lender_name || '—') + (x.lender_address ? ', ' + D.esc(x.lender_address) : '') +
+      (x.lender_notice ? ' · requested §18.1 notice' + (x.lender_notice_date ? ' ' + D.esc(D.fmtDay(x.lender_notice_date)) : '') : '') + '</div>';
+  }
+  function loadRegHistory(slip) {
+    sb.from('slip_registry_history').select('saved_at, saved_by, change, old_row').eq('slip', slip).order('saved_at', { ascending: false }).limit(100).then(function (r) {
+      if (regSlip !== slip) return;
+      var rows = r.data || [];
+      $('regHistoryWrap').hidden = !rows.length;
+      $('regHistoryCount').textContent = rows.length;
+      $('regHistory').innerHTML = rows.map(function (h) {
+        var o = h.old_row || {};
+        return '<details class="doc-year"><summary>Version dated ' + D.esc(o.updated_on ? D.fmtDay(o.updated_on) : '?') + (o.secretary_initials ? ' (' + D.esc(o.secretary_initials) + ')' : '') +
+          ' <span class="note">&middot; replaced ' + D.esc(D.fmtWhen(h.saved_at)) + (h.saved_by ? ' by slip ' + D.esc(h.saved_by) : '') + '</span></summary>' + regSummary(o) + '</details>';
+      }).join('');
+    });
+  }
+
+  // Documents and photos kept with the slip (insurance, letters, extra pictures).
+  function loadRegFiles(slip) {
+    regFileRows = [];
+    $('regAddPhotos').disabled = $('regAddDocs').disabled = !slip;
+    $('regAddPhotos').parentNode.classList.toggle('disabled', !slip); $('regAddDocs').parentNode.classList.toggle('disabled', !slip);
+    $('regFilesMsg').textContent = '';
+    if (!slip) { $('regFiles').innerHTML = '<p class="note" style="margin:0">Add the slip first, then you can attach documents and photos.</p>'; return; }
+    $('regFiles').innerHTML = '<p class="note" style="margin:0">Loading&hellip;</p>';
+    sb.from('slip_files').select('*').eq('slip', slip).order('uploaded_at', { ascending: false }).then(function (r) {
+      if (regSlip !== slip) return;
+      if (r.error) { $('regFiles').innerHTML = '<p class="member-login-error">' + D.esc(r.error.message) + '</p>'; return; }
+      regFileRows = r.data || [];
+      if (!regFileRows.length) { $('regFiles').innerHTML = '<p class="note" style="margin:0">No documents or photos yet.</p>'; return; }
+      $('regFiles').innerHTML = '<div class="reg-files">' + regFileRows.map(function (f, i) {
+        return '<div class="reg-file"><button type="button" class="reg-file-thumb" data-rf-open="' + i + '" title="Open">' + (f.kind === 'photo' ? '<span class="note">&hellip;</span>' : '&#128196;') + '</button>' +
+          '<div class="reg-file-name">' + D.esc(f.file_name) + '</div>' +
+          '<div class="note">' + D.esc(D.fmtWhen(f.uploaded_at)) + (f.uploaded_by ? ' · slip ' + D.esc(f.uploaded_by) : '') + (f.size_bytes ? ' · ' + D.fileSize(f.size_bytes) : '') + '</div>' +
+          '<input type="text" data-rf-note="' + i + '" maxlength="300" placeholder="Note (e.g. insurance 2027)" value="' + D.esc(f.note || '') + '">' +
+          '<div class="row-actions"><button type="button" class="btn-sm" data-rf-open="' + i + '">Open</button><button type="button" class="btn-sm btn-danger" data-rf-del="' + i + '">Delete</button></div></div>';
+      }).join('') + '</div>';
+      regFileRows.forEach(function (f, i) {
+        if (f.kind !== 'photo') return;
+        signed(f.thumb_path || f.storage_path).then(function (u) {
+          var b = document.querySelector('.reg-file-thumb[data-rf-open="' + i + '"]');
+          if (u && b && regSlip === slip) b.innerHTML = '<img src="' + u + '" alt="">';
+        });
+      });
+    });
+  }
+  function safeName(n) { return n.replace(/[^\w.\-]+/g, '_').replace(/_+/g, '_').slice(-80) || 'file'; }
+  function uploadRegFiles(files, kind) {
+    var slip = regSlip; if (!slip || !files.length) return;
+    var big = files.filter(function (f) { return f.size > 40 * 1024 * 1024; });
+    if (big.length) { alert('These are over 40 MB and were skipped: ' + big.map(function (f) { return f.name; }).join(', ')); }
+    files = files.filter(function (f) { return f.size <= 40 * 1024 * 1024; });
+    var done = 0, failed = [];
+    $('regFilesMsg').textContent = 'Uploading ' + files.length + '…';
+    files.reduce(function (p, f) {
+      return p.then(function () {
+        var base = 'slip-files/' + slip + '/' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+        var job;
+        if (kind === 'photo') {
+          var url = URL.createObjectURL(f);
+          job = loadImage(url).then(function (img) {
+            return drawTo(img, 2400, false).then(function (full) { return drawTo(img, 480, false).then(function (th) { URL.revokeObjectURL(url); return [full, th]; }); });
+          }).then(function (b) {
+            return sb.storage.from('marina-docs').upload(base + '.jpg', b[0], { contentType: 'image/jpeg' }).then(function (r) {
+              if (r.error) throw new Error(r.error.message);
+              return sb.storage.from('marina-docs').upload(base + '_thumb.jpg', b[1], { contentType: 'image/jpeg' });
+            }).then(function (r) {
+              if (r.error) throw new Error(r.error.message);
+              return { kind: 'photo', storage_path: base + '.jpg', thumb_path: base + '_thumb.jpg', size_bytes: b[0].size };
+            });
+          });
+        } else {
+          var path = base + '-' + safeName(f.name);
+          job = sb.storage.from('marina-docs').upload(path, f, { contentType: f.type || 'application/octet-stream' }).then(function (r) {
+            if (r.error) throw new Error(r.error.message);
+            return { kind: 'document', storage_path: path, thumb_path: null, size_bytes: f.size };
+          });
+        }
+        return job.then(function (row) {
+          row.slip = slip; row.file_name = f.name;
+          return sb.from('slip_files').insert(row).then(function (r) {
+            if (r.error) { sb.storage.from('marina-docs').remove([row.storage_path].concat(row.thumb_path ? [row.thumb_path] : [])); throw new Error(r.error.message); }
+            done++; $('regFilesMsg').textContent = 'Uploaded ' + done + ' of ' + files.length + '…';
+          });
+        }).catch(function (ex) { failed.push(f.name + ' (' + ex.message + ')'); });
+      });
+    }, Promise.resolve()).then(function () {
+      $('regFilesMsg').textContent = 'Uploaded ' + done + '.' + (failed.length ? ' Could not upload: ' + failed.join(', ') : '');
+      if (regSlip === slip) { var msg = $('regFilesMsg').textContent; loadRegFiles(slip); $('regFilesMsg').textContent = msg; }
+    });
+  }
+  function wireRegistry() {
+    $('regAddOwner').addEventListener('click', function () {
+      var list = regReadOwners(); list.push({});
+      regDrawOwners(list);
+      var boxes = document.querySelectorAll('#regOwners .reg-owner');
+      boxes[boxes.length - 1].querySelector('input').focus();
+    });
+    $('regOwners').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-reg-remove]'); if (!b) return;
+      var list = regReadOwners(), i = +b.getAttribute('data-reg-remove');
+      if ((list[i].name || list[i].address) && !confirm('Remove ' + (list[i].name || 'this owner') + ' from the registry? (Takes effect when you save; the earlier version is kept.)')) return;
+      list.splice(i, 1); regDrawOwners(list); regTouched();
+    });
+    $('regNotice').addEventListener('change', function () {
+      $('regNoticeDateWrap').hidden = !this.checked;
+      if (this.checked && !$('regNoticeDate').value) $('regNoticeDate').value = today();
+    });
+    // Any change to the registry dates the update today (unless the Secretary set a date).
+    function regTouched() { if (!regDateTouched && regDirty()) $('regUpdated').value = today(); }
+    $('regBox').addEventListener('input', function (e) {
+      if (e.target.id === 'regUpdated') { regDateTouched = true; return; }
+      if (e.target.id === 'regInitials' || e.target.closest('#regFiles')) return;
+      regTouched();
+    });
+    $('regBox').addEventListener('change', function (e) { if (e.target.type === 'checkbox') regTouched(); });
+    $('regAddPhotos').addEventListener('change', function () { var f = Array.prototype.slice.call(this.files); this.value = ''; uploadRegFiles(f, 'photo'); });
+    $('regAddDocs').addEventListener('change', function () { var f = Array.prototype.slice.call(this.files); this.value = ''; uploadRegFiles(f, 'document'); });
+    $('regFiles').addEventListener('click', function (e) {
+      var o = e.target.closest('[data-rf-open]'), d = e.target.closest('[data-rf-del]');
+      if (o) {
+        var f = regFileRows[+o.getAttribute('data-rf-open')];
+        if (f.kind === 'photo') signed(f.storage_path).then(function (u) { if (u) openViewer(u, 'Slip ' + f.slip + ' · ' + f.file_name); });
+        else {
+          var win = window.open('', '_blank');
+          signed(f.storage_path).then(function (u) { if (!u) { if (win) win.close(); alert('Could not open that file.'); return; } if (win) win.location = u; else window.location = u; });
+        }
+      }
+      if (d) {
+        var x = regFileRows[+d.getAttribute('data-rf-del')];
+        if (!confirm('Delete "' + x.file_name + '" from slip ' + x.slip + '? This cannot be undone. (The deletion is recorded in the activity log.)')) return;
+        d.disabled = true;
+        sb.from('slip_files').delete().eq('id', x.id).then(function (r) {
+          if (r.error) { alert(r.error.message); d.disabled = false; return; }
+          sb.storage.from('marina-docs').remove([x.storage_path].concat(x.thumb_path ? [x.thumb_path] : []));
+          loadRegFiles(x.slip);
+        });
+      }
+    });
+    $('regFiles').addEventListener('change', function (e) {
+      var n = e.target.closest('[data-rf-note]'); if (!n) return;
+      var f = regFileRows[+n.getAttribute('data-rf-note')], v = n.value.trim() || null;
+      if (v === (f.note || null)) return;
+      sb.from('slip_files').update({ note: v }).eq('id', f.id).then(function (r) {
+        if (r.error) { alert(r.error.message); return; }
+        f.note = v; $('regFilesMsg').textContent = 'Note saved.';
+      });
+    });
+  }
+
 
   function adminAllowed() { return $('memClass').value === 'certificated' || $('memClass').value === 'employee'; }
   var CLASS_LABEL = { certificated: 'Owner', ltc: 'Long-term cruiser', stc: 'Transient', employee: 'Employee' };
@@ -2423,6 +2680,7 @@
     });
     $('memNew').addEventListener('click', function () { openMemberForm(null); });
     wireCerts();
+    wireRegistry();
     // A board member is always an admin.
     $('memBoard').addEventListener('change', function () {
       if (this.checked) $('memAdmin').checked = true;
@@ -2444,7 +2702,7 @@
       return $('memOwner').value !== (m.owner_name || '') || $('memEmail').value !== (m.email || '') ||
         $('memNote').value !== (memNotes[m.slip] || '') || $('memActive').checked !== !!m.active || $('memCanVote').checked !== !!m.can_vote ||
         $('memClass').value !== (m.member_class || 'certificated') || $('memBoard').checked !== !!m.is_board ||
-        $('memAdmin').checked !== !!m.admin_rights || $('memBoardName').value !== (m.board_name || '');
+        $('memAdmin').checked !== !!m.admin_rights || $('memBoardName').value !== (m.board_name || '') || regDirty();
     }
     function drawJump() {
       var f = $('memJump').value.trim().toLowerCase(), list = $('memJumpList');
@@ -2520,6 +2778,8 @@
       var note = $('memNote').value.trim();
       if (!owner) return showErr(err, 'Please enter the owner of record.');
       if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return showErr(err, 'That email address doesn\'t look right.');
+      var regErr = regCheck();
+      if (regErr) return showErr(err, regErr);
       var btn = $('memSave'); btn.disabled = true;
 
       var work;
@@ -2537,6 +2797,7 @@
               ($('memAdmin').checked || $('memBoard').checked) ? sb.from('members').update({ admin_rights: true, is_board: $('memBoard').checked }).eq('slip', slip) : null
             ]);
           })
+          .then(function () { return saveRegistry(slip); })
           .then(function () { return 'Slip ' + slip + ' added. Starting password: ' + pw; });
       } else {
         var m = memEditing;
@@ -2560,7 +2821,9 @@
           if (hadNote) return sb.from('member_notes').delete().eq('slip', m.slip);
         }).then(function (r) {
           if (r && r.error) throw new Error(r.error.message);
-          return 'Saved changes to slip ' + m.slip + '.';
+          return m.is_admin ? false : saveRegistry(m.slip);
+        }).then(function (regSaved) {
+          return 'Saved changes to slip ' + m.slip + '.' + (regSaved ? ' The registry was updated (the earlier version is kept).' : '');
         });
       }
 
@@ -2575,6 +2838,7 @@
             $('memAdded').hidden = false;
           } else {
             memEditing = memRows.find(function (x) { return x.slip === memEditing.slip; }) || memEditing;
+            if (!memEditing.is_admin) fillRegistry(memEditing);   // shows the saved registry and its new earlier version
           }
         });
       }).catch(function (ex) { showErr(err, ex.message); })

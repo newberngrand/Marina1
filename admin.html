@@ -748,6 +748,52 @@
             </label>
             <label class="check full" id="memAdminWrap"><input type="checkbox" id="memAdmin"> Admin: can use this Admin page (owners and employees only; an owner still votes and uses their slip as normal)</label>
           </div>
+          <fieldset class="full ballot-box reg-box" id="regBox" style="margin-top:16px">
+            <legend>Secretary&rsquo;s Registry</legend>
+            <div class="admin-grid">
+              <label>Membership Certificate number
+                <input type="text" id="regCert" maxlength="40" autocomplete="off" spellcheck="false">
+              </label>
+              <p class="note" id="regLast" style="margin:0;align-self:end"></p>
+            </div>
+            <h4 class="reg-head">Owners of record <span class="note">(one per co-owner: the address is where notices are mailed)</span></h4>
+            <div id="regOwners"></div>
+            <button type="button" class="btn-sm" id="regAddOwner">+ Add a co-owner</button>
+            <h4 class="reg-head">Lender</h4>
+            <div class="admin-grid">
+              <label>Lender name
+                <input type="text" id="regLender" maxlength="200" autocomplete="off">
+              </label>
+              <label>Lender mailing address
+                <textarea id="regLenderAddr" rows="2" maxlength="500"></textarea>
+              </label>
+              <label class="check"><input type="checkbox" id="regNotice"> Lender has requested notice under &sect;18.1</label>
+              <label id="regNoticeDateWrap">Date notice was requested
+                <input type="date" id="regNoticeDate">
+              </label>
+            </div>
+            <h4 class="reg-head">Register updated</h4>
+            <div class="admin-grid">
+              <label>Date the register was updated
+                <input type="date" id="regUpdated">
+              </label>
+              <label>Secretary&rsquo;s initials
+                <input type="text" id="regInitials" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false" style="text-transform:uppercase">
+              </label>
+            </div>
+            <h4 class="reg-head">Slip documents and photos <span class="note">(insurance, letters, extra photos: only admins can see these)</span></h4>
+            <div id="regFiles"><p class="note" style="margin:0">Save the slip first to add files.</p></div>
+            <div class="portal-actions" style="margin:8px 0 0">
+              <label class="btn-sm ed-import">Add photos&hellip;<input type="file" id="regAddPhotos" accept="image/*" multiple hidden></label>
+              <label class="btn-sm ed-import">Add documents&hellip;<input type="file" id="regAddDocs" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.rtf,.odt,.csv,image/*" multiple hidden></label>
+              <span class="note" id="regFilesMsg"></span>
+            </div>
+            <p class="note" style="margin:8px 0 0">Saved with <strong>Save Changes</strong> below. Changing the registry needs the Secretary&rsquo;s initials; the date fills in with today. Every earlier version is kept.</p>
+            <details class="reg-history" id="regHistoryWrap" hidden>
+              <summary>Earlier versions (<span id="regHistoryCount">0</span>)</summary>
+              <div id="regHistory"></div>
+            </details>
+          </fieldset>
           <fieldset class="full ballot-box cert-box" id="certBox" style="margin-top:16px" hidden>
             <legend>Membership certificate</legend>
             <div class="cert-row">
