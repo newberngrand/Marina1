@@ -94,6 +94,7 @@
       '<div class="portal-actions">' +
         '<button type="button" class="btn btn-outline" data-read="' + i + '">' + (openReader[x.id] ? 'Hide minutes' : (x.my_viewed_at ? 'Read again' : 'Read the minutes')) + '</button>' + state +
         (x.is_owner ? '<a class="btn-sm" href="minutes-edit.html?draft=' + x.id + '" title="You wrote these minutes, so you make the changes">Edit these minutes</a>' : '') +
+        (x.is_owner ? '<button type="button" class="btn-sm btn-danger" data-del-review="' + i + '" title="You wrote these minutes, so you can delete them">Delete</button>' : '') +
       '</div>' +
       '<div class="review-reader" id="rd-' + i + '" hidden></div>' +
     '</div>';
@@ -111,6 +112,7 @@
       progress(x) +
       '<div class="portal-actions">' +
         '<button type="button" class="btn btn-outline" data-view="' + i + '">' + (x.my_viewed_at ? 'View again' : 'View minutes') + '</button>' + mine +
+        (!x.submitted_by || x.submitted_by === me.board_slip ? '<button type="button" class="btn-sm btn-danger" data-del-upload="' + i + '" title="You uploaded these minutes, so you can delete them">Delete</button>' : '') +
       '</div>' +
       (!x.my_viewed_at && !x.my_approved_at ? '<p class="note" style="margin:6px 0 0">Approve unlocks after you open the minutes.</p>' : '') +
     '</div>';
@@ -258,6 +260,29 @@
         loadReview('Thank you. Your suggested change for <strong>' + D.esc(sx.title) + '</strong> was sent to whoever is editing the minutes.');
       });
     }
+    // The writer (or uploader) can delete minutes that turned out not to be needed.
+    var dr = e.target.closest('[data-del-review]');
+    if (dr && !dr.disabled) {
+      var dx = reviews[+dr.getAttribute('data-del-review')];
+      if (!confirm('Delete "' + dx.title + '"?\n\nThe minutes, every approval and every suggested change are removed. This cannot be undone.')) return;
+      dr.disabled = true;
+      sb.rpc('minutes_delete_draft', { p_draft_id: dx.id }).then(function (r) {
+        if (r.error) { alert(r.error.message); dr.disabled = false; return; }
+        delete openReader[dx.id];
+        loadReview('<strong>' + D.esc(dx.title) + '</strong> was deleted.'); loadDrafts(); refreshMenuCount();
+      });
+    }
+    var du = e.target.closest('[data-del-upload]');
+    if (du && !du.disabled) {
+      var ux = list[+du.getAttribute('data-del-upload')];
+      if (!confirm('Delete "' + ux.title + '"?\n\nThe uploaded file and every approval are removed. This cannot be undone.')) return;
+      du.disabled = true;
+      sb.rpc('minutes_delete_upload', { p_document_id: ux.id }).then(function (r) {
+        if (r.error) { alert(r.error.message); du.disabled = false; return; }
+        if (r.data) sb.storage.from('marina-docs').remove([r.data]);
+        loadReview('<strong>' + D.esc(ux.title) + '</strong> was deleted.'); refreshMenuCount();
+      });
+    }
     // Uploaded files: open the file, then Approve.
     var v = e.target.closest('[data-view]'), a = e.target.closest('[data-approve]');
     if (v) {
@@ -332,7 +357,7 @@
       if (dd) {
         var d = drafts[+dd.getAttribute('data-del-draft')];
         if (!confirm('Delete the draft "' + d.title + '"? This cannot be undone.')) return;
-        sb.from('minutes_drafts').delete().eq('id', d.id).then(function (r) { if (r.error) alert(r.error.message); loadDrafts(); });
+        sb.rpc('minutes_delete_draft', { p_draft_id: d.id }).then(function (r) { if (r.error) alert(r.error.message); loadDrafts(); loadReview(); refreshMenuCount(); });
       }
       if (dt) {
         var t = templates[+dt.getAttribute('data-del-tpl')];
@@ -372,7 +397,7 @@
           return '<li class="tpl-row"><span><strong>' + D.esc(d.title) + '</strong> <span class="note">&middot; meeting ' + D.esc(D.fmtDay(d.meeting_date)) + '</span><br>' + status +
             ' <span class="note">' + (editing ? '&#9998; Being edited by slip ' + D.esc(d.locked_by) : 'Last saved ' + D.esc(fmtDate(d.updated_at)) + (d.updated_by ? ' by slip ' + D.esc(d.updated_by) : '')) + '</span></span>' +
             '<span class="row-actions"><a class="btn-sm" href="minutes-edit.html?draft=' + d.id + '">' + (d.status === 'published' || !ownsIt(d) ? 'Read' : 'Open') + '</a>' +
-            ((d.status === 'draft' || d.status === 'returned') && ownsIt(d) ? '<button type="button" class="btn-sm btn-danger" data-del-draft="' + i + '">Delete</button>' : '') + '</span></li>';
+            (d.status !== 'published' && ownsIt(d) ? '<button type="button" class="btn-sm btn-danger" data-del-draft="' + i + '">Delete</button>' : '') + '</span></li>';
         }
         $('draftList').innerHTML = (live.length ? '<ul class="doc-list">' + live.map(row).join('') + '</ul>' : '<p class="note" style="margin:0">No drafts in progress.</p>') +
           (sent.length ? '<details class="doc-year" style="margin-top:10px"><summary>Under review or published (' + sent.length + ')</summary><ul class="doc-list">' + sent.slice(0, 10).map(row).join('') + '</ul></details>' : '');
