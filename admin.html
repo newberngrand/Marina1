@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin | New Bern Grand Marina</title>
 <meta name="robots" content="noindex, nofollow">
-<link rel="stylesheet" href="style.css?v=202612011400">
-<script src="site-look.js?v=202612011400"></script>
+<link rel="stylesheet" href="style.css?v=202612031731">
+<script src="site-look.js?v=202612031731"></script>
 </head>
 <body data-member-portal>
 
@@ -702,6 +702,7 @@
           <h2>Members</h2>
           <span class="portal-actions" style="margin:0">
             <label class="btn btn-outline ed-import" title="Choose certificate photos named by slip, e.g. A3.jpg or B-12.jpg">Upload certificates&hellip;<input type="file" id="certBulk" accept="image/*" multiple hidden></label>
+            <button type="button" class="btn btn-outline" id="regCsv" title="Download the Secretary's register for every slip, one line per co-owner">Export register (CSV)</button>
             <button type="button" class="btn btn-gold" id="memNew">+ Add Slip</button>
           </span>
         </div>
@@ -713,10 +714,10 @@
             <input type="search" id="memJump" class="admin-search" placeholder="Find another slip: type a slip, name or email" autocomplete="off" spellcheck="false" aria-label="Find another slip">
             <div class="mem-jump-list" id="memJumpList" hidden></div>
           </div>
-          <h3 id="memFormTitle">Edit Slip</h3>
+          <h3 id="memFormTitle">Register</h3>
           <div class="member-login-note" id="memAdded" style="margin:0 0 14px" hidden></div>
           <p class="note" id="memSoldTip" style="margin:-6px 0 14px">
-            <strong>Slip sold?</strong> Replace the owner's name and email with the new owner's, then set a new password below and give it to the new owner.
+            <strong>Slip sold?</strong> Replace the owner's name and email with the new owner's, update the Secretary's register below for the new owners, then set a new password and give it to the new owner.
           </p>
           <div class="admin-grid">
             <label>Slip
@@ -748,6 +749,54 @@
             </label>
             <label class="check full" id="memAdminWrap"><input type="checkbox" id="memAdmin"> Admin: can use this Admin page (owners and employees only; an owner still votes and uses their slip as normal)</label>
           </div>
+          <fieldset class="full ballot-box reg-box" id="regBox" style="margin-top:16px" hidden>
+            <legend>Secretary's register</legend>
+            <p class="note" id="regStamp" style="margin:0 0 12px"></p>
+            <div class="admin-grid">
+              <label>Membership Certificate number
+                <input type="text" id="regCert" maxlength="40" autocomplete="off" spellcheck="false">
+              </label>
+            </div>
+            <h4 class="reg-head">Members of record <span class="note">(one line per co-owner, with the mailing address for notices)</span></h4>
+            <div class="member-login-note" id="regSuggested" style="margin:0 0 10px" hidden>
+              These names were filled in from the owner of record and haven't been saved to the register yet. Check each one, add the addresses, enter your initials and click Save Changes.
+            </div>
+            <div id="regOwners"></div>
+            <p style="margin:8px 0 0"><button type="button" class="btn-sm" id="regAddOwner">+ Add co-owner</button></p>
+            <h4 class="reg-head">Lender</h4>
+            <div class="admin-grid">
+              <label class="full">Lender name
+                <input type="text" id="regLenderName" maxlength="200" autocomplete="off">
+              </label>
+              <label class="full">Lender mailing address
+                <input type="text" id="regLenderAddr1" maxlength="200" autocomplete="off" placeholder="Street or PO Box">
+              </label>
+              <label class="full">Address line 2
+                <input type="text" id="regLenderAddr2" maxlength="200" autocomplete="off">
+              </label>
+              <label>City
+                <input type="text" id="regLenderCity" maxlength="100" autocomplete="off">
+              </label>
+              <span class="reg-statezip">
+                <label>State <input type="text" id="regLenderState" maxlength="40" autocomplete="off"></label>
+                <label>ZIP <input type="text" id="regLenderZip" maxlength="20" autocomplete="off"></label>
+              </span>
+              <label class="check"><input type="checkbox" id="regLenderNotice"> Lender has requested notice (Declaration §18.1)</label>
+              <label>Date notice was requested
+                <input type="date" id="regLenderNoticeDate">
+              </label>
+            </div>
+            <h4 class="reg-head">Register entry</h4>
+            <div class="admin-grid">
+              <label class="full">Register notes (optional)
+                <textarea id="regNotes" rows="2" maxlength="2000"></textarea>
+              </label>
+              <label>Secretary's initials (needed when you change the register)
+                <input type="text" id="regInitials" maxlength="10" autocapitalize="characters" autocomplete="off" spellcheck="false" style="max-width:120px">
+              </label>
+              <p class="note" style="margin:0;align-self:end">Saving stamps today's date as the date the register was last updated.</p>
+            </div>
+          </fieldset>
           <fieldset class="full ballot-box cert-box" id="certBox" style="margin-top:16px" hidden>
             <legend>Membership certificate</legend>
             <div class="cert-row">
@@ -780,6 +829,7 @@
           <div class="member-login-note" id="memDone" hidden></div>
           <div class="portal-actions">
             <button type="submit" class="btn btn-gold" id="memSave">Save Changes</button>
+            <button type="button" class="btn btn-outline" id="regPrint" hidden>Print register record</button>
             <button type="button" class="btn btn-outline" id="memCancel">Close</button>
           </div>
         </form>
@@ -825,9 +875,9 @@
 </footer>
 
 <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
-<script src="member-login.js?v=202612011400"></script>
-<script src="member-data.js?v=202612011400"></script>
-<script src="video-utils.js?v=202612011400"></script>
-<script src="admin.js?v=202612011400"></script>
+<script src="member-login.js?v=202612031731"></script>
+<script src="member-data.js?v=202612031731"></script>
+<script src="video-utils.js?v=202612031731"></script>
+<script src="admin.js?v=202612031731"></script>
 </body>
 </html>
