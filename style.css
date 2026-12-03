@@ -394,6 +394,9 @@ nav.main-nav a.active {
 .past-events summary, .doc-year summary { cursor: pointer; color: var(--teal); font-weight: 600; font-size: 0.92rem; }
 .event-lead { font-size: 1.05rem; font-weight: 600; color: var(--navy); margin: 18px 0 8px; }
 .event-details { line-height: 1.65; margin-top: 12px; overflow-wrap: anywhere; }
+/* Web addresses turned into links inside typed text: make them look like links. */
+.event-details a:not(.btn), .an-preview a, .review-message a, .chat-bubble a { color: var(--teal); text-decoration: underline; overflow-wrap: anywhere; }
+.event-details a:not(.btn):hover, .an-preview a:hover, .review-message a:hover, .chat-bubble a:hover { color: var(--gold-dark); }
 
 /* Member document list */
 .doc-grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
