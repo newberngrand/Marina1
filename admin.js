@@ -2207,7 +2207,7 @@
       memRows = r[0].data.sort(function (a, b) { return a.slip.localeCompare(b.slip, undefined, { numeric: true }); });
       var voting = memRows.filter(function (m) { return m.active && m.can_vote && !m.is_admin; }).length;
       var noEmail = memRows.filter(function (m) { return !m.is_admin && !m.email; }).length;
-      $('memCount').textContent = memRows.filter(function (m) { return !m.is_admin; }).length + ' slips on file · ' + voting + ' voting · ' + noEmail + ' with no email. Click Edit to change an owner, email, note, status or password.';
+      $('memCount').textContent = memRows.filter(function (m) { return !m.is_admin; }).length + ' slips on file · ' + voting + ' voting · ' + noEmail + ' with no email. Click Register to see or change a slip’s official register record, owner, email, note, status or password.';
       drawMembers();
     });
   }
@@ -2248,7 +2248,7 @@
         (m.is_board ? '<div><span class="badge badge-board">Board</span></div>' : '') +
         (m.admin_rights && !m.is_board ? '<div><span class="badge badge-admin">Admin</span></div>' : '') +
         (!m.is_admin && m.member_class && m.member_class !== 'certificated' ? '<div><span class="badge badge-class-' + m.member_class + '">' + CLASS_LABEL[m.member_class] + '</span></div>' : '') + '</td>' +
-        '<td class="row-actions"><button type="button" class="btn-sm" data-slip="' + D.esc(m.slip) + '">Edit</button></td></tr>';
+        '<td class="row-actions"><button type="button" class="btn-sm" data-slip="' + D.esc(m.slip) + '">Register</button></td></tr>';
     }).join('') || '<tr><td colspan="5" class="note">No slips match.</td></tr>';
   }
 
@@ -2276,7 +2276,7 @@
   function openMemberForm(m) {
     memEditing = m;
     var isNew = !m;
-    $('memFormTitle').textContent = isNew ? 'Add a Slip' : 'Edit Slip ' + m.slip;
+    $('memFormTitle').textContent = isNew ? 'Add a Slip' : (m.is_admin ? 'Edit Slip ' : 'Register: Slip ') + m.slip;
     $('memSoldTip').hidden = isNew || m.is_admin;
     $('memSlip').value = isNew ? '' : m.slip;
     $('memSlip').readOnly = !isNew;
@@ -2307,6 +2307,7 @@
     ['memError', 'memDone', 'memPwDone', 'memAdded'].forEach(function (id) { $(id).hidden = true; });
     $('certBox').hidden = isNew || m.is_admin;
     if (!isNew) showCert(m.slip);
+    openRegister(isNew || m.is_admin ? null : m);
     $('memForm').hidden = false;
     $('memForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
     (isNew ? $('memSlip') : $('memOwner')).focus();
@@ -2405,6 +2406,206 @@
     });
   }
 
+  /* ---------- Secretary's register (admins only; Bylaws §6.7, Art. 10 §2.2, Art. 12(e); Declaration §18.1) ---------- */
+  // One record per slip in register_memberships, one line per co-owner in register_owners.
+  var reg = null;   // { slip, rec, owners, suggested, snap } for the slip on screen, or null
+  var REG_OWNER_FIELDS = ['full_name', 'address1', 'address2', 'city', 'state', 'zip', 'email', 'phone', 'address_filed_on'];
+  var REG_REC_FIELDS = { certificate_no: 'regCert', lender_name: 'regLenderName', lender_address1: 'regLenderAddr1', lender_address2: 'regLenderAddr2',
+    lender_city: 'regLenderCity', lender_state: 'regLenderState', lender_zip: 'regLenderZip', lender_notice_date: 'regLenderNoticeDate', notes: 'regNotes' };
+
+  // Suggest one name per co-owner from an "owner of record" line, e.g. "Kevin and Marilyn Marr" -> Kevin Marr, Marilyn Marr.
+  // Companies, trusts and "Last, First" names stay as one line. The Secretary checks these before saving.
+  function splitOwnerName(name) {
+    name = (name || '').trim();
+    if (!name) return [];
+    if (/\b(LLC|L\.L\.C|Inc|Corp|Corporation|Company|Co\.|Ltd|LP|LLP|Trust|Trustees?|Estate|Partnership|Holdings|Properties|Investments)\b/i.test(name)) return [name];
+    var parts = name.split(/\s*(?:&|\band\b|,)\s*/i).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (parts.length < 2) return [name];
+    if (parts.length === 2 && /,/.test(name) && !/&|\band\b/i.test(name)) return [name]; // "Holtsclaw, Christopher"
+    var isInitial = function (w) { return /^[A-Z]\.?$/.test(w); };
+    var lastWords = parts[parts.length - 1].split(/\s+/);
+    if (lastWords.length < 2) return parts;
+    // Surname of the last person, keeping particles such as "Van Landingham" or "de la Cruz".
+    var k = lastWords.length - 1;
+    while (k > 1 && /^(van|von|de|del|della|der|den|la|le|du|da|di|st\.?|mac)$/i.test(lastWords[k - 1])) k--;
+    var surname = lastWords.slice(k).join(' ');
+    return parts.map(function (p, i) {
+      if (i === parts.length - 1) return p;
+      var given = p.split(/\s+/).filter(function (w) { return !isInitial(w); });
+      return given.length === 1 ? p + ' ' + surname : p;   // "Kevin" or "Arthur J." gets the surname
+    });
+  }
+
+  function regOwnerHtml(o, i) {
+    var v = function (f) { return D.esc(o[f] || ''); };
+    return '<div class="reg-owner" data-owner="' + i + '"' + (o.id ? ' data-id="' + D.esc(o.id) + '"' : '') + '>' +
+      '<div class="reg-owner-top"><span>Co-owner ' + (i + 1) + '</span><button type="button" class="btn-sm btn-danger" data-reg-remove="' + i + '">Remove</button></div>' +
+      '<div class="admin-grid">' +
+      '<label class="full">Name<input type="text" data-f="full_name" maxlength="200" value="' + v('full_name') + '" autocomplete="off"></label>' +
+      '<label class="full">Notice mailing address<input type="text" data-f="address1" maxlength="200" value="' + v('address1') + '" placeholder="Street or PO Box" autocomplete="off"></label>' +
+      '<label class="full">Address line 2<input type="text" data-f="address2" maxlength="200" value="' + v('address2') + '" autocomplete="off"></label>' +
+      '<label>City<input type="text" data-f="city" maxlength="100" value="' + v('city') + '" autocomplete="off"></label>' +
+      '<span class="reg-statezip"><label>State<input type="text" data-f="state" maxlength="40" value="' + v('state') + '" autocomplete="off"></label>' +
+      '<label>ZIP<input type="text" data-f="zip" maxlength="20" value="' + v('zip') + '" autocomplete="off"></label></span>' +
+      '<label>Email<input type="text" data-f="email" maxlength="254" inputmode="email" value="' + v('email') + '" autocomplete="off"></label>' +
+      '<label>Phone<input type="text" data-f="phone" maxlength="40" inputmode="tel" value="' + v('phone') + '" autocomplete="off"></label>' +
+      '<label>Date address was filed<input type="date" data-f="address_filed_on" value="' + v('address_filed_on') + '"></label>' +
+      '<label class="check"><input type="checkbox" data-f="filed_in_writing"' + (o.filed_in_writing ? ' checked' : '') + '> Address was filed in writing</label>' +
+      '</div></div>';
+  }
+  function drawRegOwners(list) {
+    $('regOwners').innerHTML = list.map(regOwnerHtml).join('') || '<p class="note">No names yet. Click “+ Add co-owner”.</p>';
+  }
+  function readRegOwners() {
+    return Array.prototype.map.call(document.querySelectorAll('#regOwners .reg-owner'), function (card) {
+      var o = { id: card.getAttribute('data-id') || null };
+      REG_OWNER_FIELDS.forEach(function (f) { o[f] = card.querySelector('[data-f="' + f + '"]').value.trim(); });
+      o.filed_in_writing = card.querySelector('[data-f="filed_in_writing"]').checked;
+      return o;
+    });
+  }
+  function readRegRec() {
+    var r = {};
+    Object.keys(REG_REC_FIELDS).forEach(function (f) { r[f] = $(REG_REC_FIELDS[f]).value.trim(); });
+    r.lender_notice_requested = $('regLenderNotice').checked;
+    return r;
+  }
+  function regSnapshot() { return JSON.stringify([readRegRec(), readRegOwners()]); }
+  function regDirty() { return !!reg && !reg.loading && regSnapshot() !== reg.snap; }
+
+  function regStampText(rec) {
+    if (!rec) return 'Not yet entered in the register.';
+    return 'Register last updated ' + D.fmtWhen(rec.updated_at) + (rec.secretary_initials ? ' by ' + rec.secretary_initials : '') + '.';
+  }
+
+  // Show (or hide, with m = null) the register section for a slip.
+  function openRegister(m) {
+    reg = null;
+    $('regBox').hidden = $('regPrint').hidden = !m;
+    if (!m) return;
+    var slip = m.slip;
+    reg = { slip: slip, loading: true };
+    $('regStamp').textContent = 'Loading the register…';
+    $('regInitials').value = '';
+    $('regSuggested').hidden = true;
+    drawRegOwners([]);
+    Promise.all([
+      sb.from('register_memberships').select('*').eq('slip', slip).maybeSingle(),
+      sb.from('register_owners').select('*').eq('slip', slip).order('sort')
+    ]).then(function (r) {
+      if (!reg || reg.slip !== slip) return;
+      if (r[0].error || r[1].error) { $('regStamp').textContent = 'Could not load the register: ' + (r[0].error || r[1].error).message; reg = null; return; }
+      var rec = r[0].data, owners = r[1].data || [], suggested = false;
+      if (!owners.length) {
+        owners = splitOwnerName(m.owner_name).map(function (n, i) { return { full_name: n, email: i === 0 ? (m.email || '') : '' }; });
+        suggested = owners.length > 0;
+      }
+      Object.keys(REG_REC_FIELDS).forEach(function (f) { $(REG_REC_FIELDS[f]).value = rec && rec[f] != null ? rec[f] : ''; });
+      $('regLenderNotice').checked = !!(rec && rec.lender_notice_requested);
+      drawRegOwners(owners);
+      $('regSuggested').hidden = !suggested;
+      $('regStamp').textContent = regStampText(rec);
+      reg = { slip: slip, rec: rec, suggested: suggested, snap: regSnapshot() };
+    });
+  }
+
+  // What to send when Save Changes is clicked: null when the register wasn't touched, or { error } / { rec, owners }.
+  function registerToSave() {
+    if (!reg || reg.loading) return null;
+    var initials = $('regInitials').value.trim();
+    if (!regDirty() && !initials) return null;
+    var owners = readRegOwners(), rec = readRegRec();
+    if (!initials) return { error: 'Please enter the Secretary’s initials for this register update.' };
+    if (!owners.length) return { error: 'The register needs at least one member name.' };
+    for (var i = 0; i < owners.length; i++) {
+      if (!owners[i].full_name) return { error: 'Co-owner ' + (i + 1) + ' needs a name.' };
+      if (owners[i].email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(owners[i].email)) return { error: 'The email for co-owner ' + (i + 1) + ' doesn’t look right.' };
+    }
+    if (rec.lender_notice_requested && !rec.lender_notice_date) return { error: 'Please enter the date the lender requested notice.' };
+    rec.secretary_initials = initials;
+    return { rec: rec, owners: owners };
+  }
+
+  function regPrint() {
+    var m = memEditing; if (!m || !reg) return;
+    var rec = readRegRec(), owners = readRegOwners(), e = D.esc;
+    var addr = function (a1, a2, c, st, z) { return [a1, a2, [c, [st, z].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).map(e).join('<br>'); };
+    var day = function (d) { return d ? e(new Date(d + 'T12:00:00').toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })) : ''; };
+    var w = window.open('', '_blank');
+    if (!w) return;
+    w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Register: Slip ' + e(m.slip) + '</title>' +
+      '<style>body{font-family:Arial,sans-serif;margin:28px;color:#111}h2{margin:0 0 4px}table{border-collapse:collapse;width:100%;font-size:12px;margin:8px 0 18px}' +
+      'td,th{border:1px solid #bbb;padding:6px;text-align:left;vertical-align:top}th{background:#eee}.k{width:34%;background:#f6f6f6;font-weight:bold}p{font-size:12px}</style></head><body>' +
+      '<h2>Secretary’s Register: Slip ' + e(m.slip) + '</h2><p>New Bern Grand Marina Yacht Club' + (regDirty() ? ' &middot; <strong>includes changes not yet saved</strong>' : '') + '</p>' +
+      '<table><tr><td class="k">Slip number</td><td>' + e(m.slip) + '</td></tr><tr><td class="k">Membership Certificate number</td><td>' + e(rec.certificate_no) + '</td></tr>' +
+      '<tr><td class="k">Owner of record</td><td>' + e(m.owner_name) + '</td></tr></table>' +
+      '<table><thead><tr><th>Member name</th><th>Notice mailing address</th><th>Email / phone</th><th>Address filed</th><th>In writing</th></tr></thead><tbody>' +
+      owners.map(function (o) {
+        return '<tr><td>' + e(o.full_name) + '</td><td>' + addr(o.address1, o.address2, o.city, o.state, o.zip) + '</td><td>' + [o.email, o.phone].filter(Boolean).map(e).join('<br>') +
+          '</td><td>' + day(o.address_filed_on) + '</td><td>' + (o.filed_in_writing ? 'Yes' : 'No') + '</td></tr>';
+      }).join('') + '</tbody></table>' +
+      '<table><tr><td class="k">Lender</td><td>' + e(rec.lender_name) + '</td></tr><tr><td class="k">Lender mailing address</td><td>' +
+      addr(rec.lender_address1, rec.lender_address2, rec.lender_city, rec.lender_state, rec.lender_zip) + '</td></tr>' +
+      '<tr><td class="k">Lender requested notice (Declaration §18.1)</td><td>' + (rec.lender_notice_requested ? 'Yes, ' + day(rec.lender_notice_date) : 'No') + '</td></tr>' +
+      (rec.notes ? '<tr><td class="k">Notes</td><td>' + e(rec.notes).replace(/\n/g, '<br>') + '</td></tr>' : '') +
+      '<tr><td class="k">Register last updated</td><td>' + (reg.rec ? e(D.fmtWhen(reg.rec.updated_at)) + (reg.rec.secretary_initials ? ' &middot; Secretary’s initials: ' + e(reg.rec.secretary_initials) : '') : 'Not yet saved') + '</td></tr></table>' +
+      '<p>Printed ' + e(D.fmtWhen(new Date().toISOString())) + '</p></body></html>');
+    w.document.close(); w.focus(); w.print();
+  }
+
+  // The whole register as a spreadsheet: one line per co-owner; slips not yet entered show the owner of record.
+  function regCsv() {
+    var btn = $('regCsv'); btn.disabled = true; btn.textContent = 'Preparing…';
+    Promise.all([
+      sb.from('register_memberships').select('*'),
+      sb.from('register_owners').select('*').order('slip').order('sort')
+    ]).then(function (r) {
+      if (r[0].error || r[1].error) { alert('Could not load the register: ' + (r[0].error || r[1].error).message); return; }
+      var recs = {}, owners = {};
+      (r[0].data || []).forEach(function (x) { recs[x.slip] = x; });
+      (r[1].data || []).forEach(function (x) { (owners[x.slip] = owners[x.slip] || []).push(x); });
+      var q = function (v) { v = v == null ? '' : String(v); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+      var lines = [['Slip', 'Certificate no.', 'Owner of record', 'Status', 'Member name', 'Notice address', 'Address line 2', 'City', 'State', 'ZIP', 'Email', 'Phone',
+        'Address filed', 'Filed in writing', 'Lender', 'Lender address', 'Lender address line 2', 'Lender city', 'Lender state', 'Lender ZIP',
+        'Lender requested notice (§18.1)', 'Notice requested on', 'Register notes', 'Register last updated', 'Secretary initials'].map(q).join(',')];
+      memRows.filter(function (m) { return !m.is_admin; }).forEach(function (m) {
+        var rec = recs[m.slip] || {}, list = owners[m.slip] || [{}];
+        list.forEach(function (o) {
+          lines.push([m.slip, rec.certificate_no, m.owner_name, m.active ? 'Active' : 'Inactive', o.full_name, o.address1, o.address2, o.city, o.state, o.zip, o.email, o.phone,
+            o.address_filed_on, o.full_name ? (o.filed_in_writing ? 'Yes' : 'No') : '', rec.lender_name, rec.lender_address1, rec.lender_address2, rec.lender_city,
+            rec.lender_state, rec.lender_zip, rec.slip ? (rec.lender_notice_requested ? 'Yes' : 'No') : '', rec.lender_notice_date, rec.notes,
+            rec.updated_at ? D.fmtWhen(rec.updated_at) : '', rec.secretary_initials].map(q).join(','));
+        });
+      });
+      var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'secretary_register_' + new Date().toISOString().slice(0, 10) + '.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    }).then(function () { btn.disabled = false; btn.textContent = 'Export register (CSV)'; });
+  }
+
+  function wireRegister() {
+    $('regAddOwner').addEventListener('click', function () {
+      var list = readRegOwners(); list.push({ full_name: '' });
+      drawRegOwners(list);
+      var cards = document.querySelectorAll('#regOwners .reg-owner');
+      cards[cards.length - 1].querySelector('[data-f="full_name"]').focus();
+    });
+    $('regOwners').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-reg-remove]'); if (!b) return;
+      var i = +b.getAttribute('data-reg-remove'), list = readRegOwners();
+      if (list[i].full_name && !confirm('Remove ' + list[i].full_name + ' from the register for this slip? (It is removed when you click Save Changes.)')) return;
+      list.splice(i, 1); drawRegOwners(list);
+    });
+    $('regLenderNotice').addEventListener('change', function () {
+      if (this.checked && !$('regLenderNoticeDate').value) $('regLenderNoticeDate').focus();
+    });
+    $('regPrint').addEventListener('click', regPrint);
+    $('regCsv').addEventListener('click', function () { (memRows.length ? Promise.resolve() : loadMembers()).then(regCsv); });
+  }
+
   var openViewer = D.openViewer;
 
 
@@ -2434,7 +2635,8 @@
         alert('Board members always have admin rights. Untick Board of Directors first to remove admin rights.');
       }
     });
-    $('memCancel').addEventListener('click', function () { $('memForm').hidden = true; memEditing = null; });
+    $('memCancel').addEventListener('click', function () { $('memForm').hidden = true; memEditing = null; openRegister(null); });
+    wireRegister();
 
     // "Find another slip" at the top of the edit form: search and switch slips without going back to the list.
     var jumpHits = [];
@@ -2444,7 +2646,7 @@
       return $('memOwner').value !== (m.owner_name || '') || $('memEmail').value !== (m.email || '') ||
         $('memNote').value !== (memNotes[m.slip] || '') || $('memActive').checked !== !!m.active || $('memCanVote').checked !== !!m.can_vote ||
         $('memClass').value !== (m.member_class || 'certificated') || $('memBoard').checked !== !!m.is_board ||
-        $('memAdmin').checked !== !!m.admin_rights || $('memBoardName').value !== (m.board_name || '');
+        $('memAdmin').checked !== !!m.admin_rights || $('memBoardName').value !== (m.board_name || '') || regDirty();
     }
     function drawJump() {
       var f = $('memJump').value.trim().toLowerCase(), list = $('memJumpList');
@@ -2520,6 +2722,8 @@
       var note = $('memNote').value.trim();
       if (!owner) return showErr(err, 'Please enter the owner of record.');
       if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return showErr(err, 'That email address doesn\'t look right.');
+      var regSave = memEditing ? registerToSave() : null;
+      if (regSave && regSave.error) return showErr(err, regSave.error);
       var btn = $('memSave'); btn.disabled = true;
 
       var work;
@@ -2560,7 +2764,11 @@
           if (hadNote) return sb.from('member_notes').delete().eq('slip', m.slip);
         }).then(function (r) {
           if (r && r.error) throw new Error(r.error.message);
-          return 'Saved changes to slip ' + m.slip + '.';
+          if (!regSave) return 'Saved changes to slip ' + m.slip + '.';
+          return sb.rpc('register_save', { p_slip: m.slip, p_rec: regSave.rec, p_owners: regSave.owners }).then(function (r2) {
+            if (r2.error) throw new Error('Slip details saved, but the register was not: ' + r2.error.message);
+            return 'Saved changes to slip ' + m.slip + ', including the register.';
+          });
         });
       }
 
@@ -2575,6 +2783,7 @@
             $('memAdded').hidden = false;
           } else {
             memEditing = memRows.find(function (x) { return x.slip === memEditing.slip; }) || memEditing;
+            if (regSave) openRegister(memEditing);
           }
         });
       }).catch(function (ex) { showErr(err, ex.message); })

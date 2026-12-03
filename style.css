@@ -2268,3 +2268,10 @@ html[data-buttons="square"] { --btn-radius: 3px; }
 .dm-repeat:hover { border-color: var(--gold); }
 @media (max-width: 560px) { .dm-section { padding: 16px 12px; } .dm-filters select, .dm-filters input[type="search"] { flex: 1 1 100%; max-width: none; } }
 .help-declined { background: #eceff2; color: #56616c; }
+
+/* Secretary's register (Admin › Members › Register) */
+.reg-head { margin: 18px 0 8px; color: var(--navy); font-size: 1rem; }
+.reg-head .note { font-weight: 400; }
+.reg-statezip { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.reg-owner { border: 1px solid var(--line); border-radius: 8px; background: #fff; padding: 12px 14px; margin: 0 0 10px; }
+.reg-owner-top { display: flex; justify-content: space-between; align-items: center; margin: 0 0 8px; font-weight: 700; color: var(--navy); }
