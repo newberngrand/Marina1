@@ -1999,7 +1999,7 @@
     ['Admin changes', [
       ['view_admin', 'Opened admin page'],
       ['event_created', 'Event created'], ['event_updated', 'Event updated'], ['event_deleted', 'Event deleted'],
-      ['document_uploaded', 'Document uploaded'], ['document_updated', 'Document updated'], ['document_deleted', 'Document deleted'],
+      ['document_uploaded', 'Document uploaded'], ['document_updated', 'Document updated'], ['document_deleted', 'Document deleted'], ['minutes_deleted', 'Minutes deleted (under review)'],
       ['member_added', 'Slip added'], ['member_updated', 'Slip updated'], ['member_note_changed', 'Admin note changed'],
       ['password_set', 'Password set by admin'], ['ineligible_marked', 'Marked ineligible'], ['ineligible_removed', 'Eligibility restored'],
       ['announcement_sent', 'Email sent to members'], ['photo_added', 'Gallery photo added'], ['photo_updated', 'Gallery photo updated'], ['photo_deleted', 'Gallery photo deleted'],
@@ -2133,6 +2133,7 @@
       if ('can_vote' in d) parts.push(d.can_vote ? 'Voting on' : 'Voting off');
       return parts.join('; ');
     }
+    if (x.action === 'minutes_deleted') return (d.written_by ? 'Written by slip ' + d.written_by : d.uploaded_by ? 'Uploaded by slip ' + d.uploaded_by : '') + (d.as_admin ? ' (deleted as admin)' : '');
     if ('active' in d) parts.push(d.active ? 'Made active' : 'Made inactive');
     if ('visible' in d) parts.push(d.visible ? 'Shown' : 'Hidden');
     if (d.section) parts.push(D.categoryLabel(d.section));
