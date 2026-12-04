@@ -834,6 +834,7 @@
           <input type="search" class="admin-search" id="memSearch" placeholder="Search slip, name, email or note">
           <select id="memShow" class="admin-search" style="max-width:220px">
             <option value="all">All slips</option>
+            <option value="owners">Slip owners (registry)</option>
             <option value="noemail">No email on file</option>
             <option value="nonvoting">Non-voting</option>
             <option value="admins">Admins</option>
@@ -851,6 +852,8 @@
             <option value="status">Sort: Status</option>
             <option value="type">Sort: Type</option>
           </select>
+          <button type="button" class="btn-sm" id="memPrint" title="Print (or save as PDF) the slips now listed, with their registry">Print registry</button>
+          <button type="button" class="btn-sm" id="memCsv" title="Spreadsheet of the slips now listed, with their registry">Download spreadsheet</button>
         </div>
         <div class="admin-table-wrap">
           <table class="admin-table">

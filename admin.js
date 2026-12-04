@@ -2219,7 +2219,8 @@
     });
   }
 
-  function drawMembers() {
+  // The slips the list is showing right now (search, Show and Sort applied); also used to print and download.
+  function memVisible() {
     var f = $('memSearch').value.toLowerCase(), show = $('memShow').value, sortBy = $('memSort').value;
     var bySlip = function (a, b) { return a.slip.localeCompare(b.slip, undefined, { numeric: true }); };
     var byText = function (x, y) {
@@ -2237,7 +2238,8 @@
       status: function (a, b) { return statusRank(a) - statusRank(b) || bySlip(a, b); },
       type: function (a, b) { return (typeRank[a.member_class || 'certificated'] || 0) - (typeRank[b.member_class || 'certificated'] || 0) || bySlip(a, b); }
     }[sortBy] || bySlip;
-    $('memRows').innerHTML = memRows.slice().sort(cmp).filter(function (m) {
+    return memRows.slice().sort(cmp).filter(function (m) {
+      if (show === 'owners' && !hasReg(m)) return false;
       if (show === 'noemail' && (m.email || m.is_admin)) return false;
       if (show === 'nonvoting' && (m.can_vote || m.is_admin)) return false;
       if (show === 'inactive' && m.active) return false;
@@ -2246,7 +2248,11 @@
       if (show.indexOf('c:') === 0 && m.member_class !== show.slice(2)) return false;
       var rg = memReg[m.slip], rgText = rg ? [rg.cert_number, rg.lender_name].concat((rg.owners || []).map(function (o) { return [o.name, o.email, o.phone].join(' '); })).join(' ') : '';
       return !f || (m.slip + ' ' + m.owner_name + ' ' + (m.email || '') + ' ' + (memNotes[m.slip] || '') + ' ' + rgText).toLowerCase().indexOf(f) !== -1;
-    }).map(function (m) {
+    });
+  }
+
+  function drawMembers() {
+    $('memRows').innerHTML = memVisible().map(function (m) {
       return '<tr' + (m.active ? '' : ' class="row-inactive"') + '><td><strong>' + D.esc(m.slip) + '</strong></td><td>' + D.esc(m.owner_name) +
         (memNotes[m.slip] ? '<div class="note">' + D.esc(memNotes[m.slip]) + '</div>' : '') +
         (memCerts[m.slip] ? '<div><span class="badge badge-cert" title="Membership certificate on file">Certificate</span></div>' : '') +
@@ -2607,6 +2613,72 @@
       if (regSlip === slip) { var msg = $('regFilesMsg').textContent; loadRegFiles(slip); $('regFilesMsg').textContent = msg; }
     });
   }
+  // Registry rows for printing / download: the saved register, or the slip's owner of record if none yet.
+  function regFor(m) {
+    var r = hasReg(m) ? memReg[m.slip] : null;
+    return { r: r, owners: r && (r.owners || []).length ? r.owners : [{ name: m.owner_name || '', email: m.email || '' }] };
+  }
+  function memListLabel() {
+    var sel = $('memShow'), q = $('memSearch').value.trim();
+    return sel.options[sel.selectedIndex].text + (q ? ' matching \u201c' + q + '\u201d' : '');
+  }
+  function printRegistry() {
+    var list = memVisible();
+    if (!list.length) { alert('No slips are listed. Change the search or the Show menu first.'); return; }
+    var e = D.esc, fd = function (d) { return d ? e(D.fmtDay(d)) : ''; };
+    var rows = list.map(function (m) {
+      var x = regFor(m), r = x.r;
+      var owners = x.owners.map(function (o) {
+        return '<div class="own"><b>' + e(o.name || '') + '</b>' + (o.address ? '<br>' + e(o.address).replace(/\n/g, '<br>') : '') +
+          (o.email || o.phone ? '<br><span class="sm">' + e([o.email, o.phone].filter(Boolean).join(' \u00b7 ')) + '</span>' : '') +
+          (o.filed_on || o.in_writing ? '<br><span class="sm">Filed ' + (fd(o.filed_on) || '\u2014') + (o.in_writing ? ', in writing' : ', not in writing') + '</span>' : '') + '</div>';
+      }).join('');
+      var lender = r && (r.lender_name || r.lender_address)
+        ? '<b>' + e(r.lender_name || '') + '</b>' + (r.lender_address ? '<br>' + e(r.lender_address).replace(/\n/g, '<br>') : '') +
+          '<br><span class="sm">' + (r.lender_notice ? '\u00a718.1 notice requested' + (r.lender_notice_date ? ' ' + fd(r.lender_notice_date) : '') : 'No \u00a718.1 request') + '</span>'
+        : (r && r.lender_notice ? '<span class="sm">\u00a718.1 notice requested ' + fd(r.lender_notice_date) + '</span>' : '<span class="sm">\u2014</span>');
+      return '<tr><td><b>' + e(m.slip) + '</b>' + (!m.active ? '<br><span class="sm">Inactive</span>' : '') + (hasReg(m) && !m.can_vote ? '<br><span class="sm">Non-voting</span>' : '') +
+        (!hasReg(m) ? '<br><span class="sm">' + e(m.is_admin ? 'Admin login' : CLASS_LABEL[m.member_class] || '') + '</span>' : '') + '</td>' +
+        '<td>' + e(r ? (r.cert_number || '') : '') + '</td><td>' + owners + (hasReg(m) && !r ? '<div class="sm warn">Not in the registry yet (from the slip\u2019s owner of record)</div>' : '') + '</td>' +
+        '<td>' + lender + '</td><td>' + (r ? fd(r.updated_on) + (r.secretary_initials ? '<br>' + e(r.secretary_initials) : '') : '') + '</td></tr>';
+    }).join('');
+    var now = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Secretary\u2019s Registry \u2013 ' + e(now) + '</title><style>' +
+      'body{font-family:Arial,sans-serif;color:#1c2733;margin:24px;font-size:11pt}h1{font-size:16pt;margin:0}p.sub{margin:4px 0 14px;color:#5c6b7a;font-size:10pt}' +
+      'table{width:100%;border-collapse:collapse}th,td{border:1px solid #c9d1d9;padding:6px 7px;vertical-align:top;text-align:left}th{background:#eef2f6;font-size:9.5pt}' +
+      'tr{page-break-inside:avoid}.own+.own{margin-top:6px;padding-top:6px;border-top:1px dotted #c9d1d9}.sm{font-size:9pt;color:#5c6b7a}.warn{color:#9a2c1a;margin-top:4px}' +
+      '@page{size:landscape;margin:12mm}@media print{body{margin:0}}</style></head><body>' +
+      '<h1>New Bern Grand Marina Yacht Club \u2013 Secretary\u2019s Registry</h1>' +
+      '<p class="sub">Printed ' + e(now) + ' \u00b7 ' + e(memListLabel()) + ' \u00b7 ' + list.length + ' slip' + (list.length === 1 ? '' : 's') + '</p>' +
+      '<table><thead><tr><th style="width:8%">Slip</th><th style="width:10%">Certificate #</th><th style="width:44%">Owners: notice address, email, phone, date filed</th>' +
+      '<th style="width:26%">Lender / \u00a718.1 notice</th><th style="width:12%">Register updated</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>';
+    var win = window.open('', '_blank');
+    if (!win) { alert('Your browser blocked the print window. Allow pop-ups for this site and try again.'); return; }
+    win.document.open(); win.document.write(html); win.document.close();
+  }
+  function registryCsv() {
+    var list = memVisible();
+    if (!list.length) { alert('No slips are listed. Change the search or the Show menu first.'); return; }
+    function q(v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }
+    var lines = [['Slip', 'Type', 'Active', 'Can vote', 'Certificate #', 'Owner #', 'Name', 'Notice mailing address', 'Email', 'Phone', 'Address filed', 'In writing',
+      'Lender', 'Lender address', 'Lender requested 18.1 notice', '18.1 notice date', 'Register updated', 'Secretary initials', 'In registry'].map(q).join(',')];
+    list.forEach(function (m) {
+      var x = regFor(m), r = x.r;
+      x.owners.forEach(function (o, i) {
+        lines.push([m.slip, m.is_admin ? 'Admin login' : CLASS_LABEL[m.member_class || 'certificated'], m.active ? 'Yes' : 'No', m.can_vote ? 'Yes' : 'No',
+          r ? r.cert_number : '', i + 1, o.name, (o.address || '').replace(/\r?\n/g, ', '), o.email, o.phone, o.filed_on || '', o.filed_on || o.in_writing ? (o.in_writing ? 'Yes' : 'No') : '',
+          r ? r.lender_name : '', r ? (r.lender_address || '').replace(/\r?\n/g, ', ') : '', r ? (r.lender_notice ? 'Yes' : 'No') : '', r ? r.lender_notice_date || '' : '',
+          r ? r.updated_on : '', r ? r.secretary_initials : '', r ? 'Yes' : 'No'].map(q).join(','));
+      });
+    });
+    var blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'Secretary_Registry_' + today() + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
   function wireRegistry() {
     $('regAddOwner').addEventListener('click', function () {
       var list = regReadOwners(); list.push({});
@@ -2750,6 +2822,8 @@
     $('memSearch').addEventListener('input', drawMembers);
     $('memShow').addEventListener('change', drawMembers);
     $('memSort').addEventListener('change', drawMembers);
+    $('memPrint').addEventListener('click', printRegistry);
+    $('memCsv').addEventListener('click', registryCsv);
     $('memRows').addEventListener('click', function (e) {
       var b = e.target.closest('button[data-slip]');
       if (!b) return;
