@@ -2257,7 +2257,7 @@
         (m.is_board ? '<div><span class="badge badge-board">Board</span></div>' : '') +
         (m.admin_rights && !m.is_board ? '<div><span class="badge badge-admin">Admin</span></div>' : '') +
         (!m.is_admin && m.member_class && m.member_class !== 'certificated' ? '<div><span class="badge badge-class-' + m.member_class + '">' + CLASS_LABEL[m.member_class] + '</span></div>' : '') + '</td>' +
-        '<td class="row-actions"><button type="button" class="btn-sm" data-slip="' + D.esc(m.slip) + '">Registry</button></td></tr>';
+        '<td class="row-actions"><button type="button" class="btn-sm" data-slip="' + D.esc(m.slip) + '">' + (hasReg(m) ? 'Registry' : 'Edit') + '</button></td></tr>';
     }).join('') || '<tr><td colspan="5" class="note">No slips match.</td></tr>';
   }
 
@@ -2285,7 +2285,7 @@
   function openMemberForm(m) {
     memEditing = m;
     var isNew = !m;
-    $('memFormTitle').textContent = isNew ? 'Add a Slip' : 'Registry – Slip ' + m.slip;
+    $('memFormTitle').textContent = isNew ? 'Add a Slip' : (hasReg(m) ? 'Registry – Slip ' : 'Edit ') + m.slip;
     $('memSoldTip').hidden = isNew || m.is_admin;
     $('memSlip').value = isNew ? '' : m.slip;
     $('memSlip').readOnly = !isNew;
@@ -2315,8 +2315,8 @@
     $('memSave').textContent = isNew ? 'Add Slip' : 'Save Changes';
     ['memError', 'memDone', 'memPwDone', 'memAdded'].forEach(function (id) { $(id).hidden = true; });
     $('certBox').hidden = isNew || m.is_admin;
-    $('regBox').hidden = !isNew && m.is_admin;
-    fillRegistry(isNew || m.is_admin ? null : m);
+    $('regBox').hidden = !isNew && !hasReg(m);
+    fillRegistry(isNew || !hasReg(m) ? null : m);
     if (!isNew) showCert(m.slip);
     $('memForm').hidden = false;
     $('memForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2422,6 +2422,8 @@
      One entry per slip: certificate number, one line per co-owner (notice mailing address, email, phone,
      date the address was filed and whether in writing), lender and §18.1 notice, date updated and the
      Secretary's initials. The database keeps every earlier version and logs each change. */
+  // Only slips with an owner of record have a register entry (not BOD, employees, or the LTC / STC logins).
+  function hasReg(m) { return !!m && !m.is_admin && (m.member_class || 'certificated') === 'certificated'; }
   var memReg = {}, regOrig = '', regDateTouched = false, regSlip = null, regFileRows = [];
   function today() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
   function regOwnerHtml(o, i) {
@@ -2671,6 +2673,8 @@
   function wireMembers() {
     $('memClass').addEventListener('change', function () {
       if (!memEditing && $('memClass').value !== 'certificated') $('memCanVote').checked = false;
+      // The registry is only for slip owners.
+      if (!memEditing || hasReg(memEditing)) $('regBox').hidden = $('memClass').value !== 'certificated';
       // Owners and employees can be admins (never the shared LTC / STC logins).
       $('memAdmin').disabled = !adminAllowed();
       if ($('memAdmin').disabled) $('memAdmin').checked = false;
@@ -2778,7 +2782,7 @@
       var note = $('memNote').value.trim();
       if (!owner) return showErr(err, 'Please enter the owner of record.');
       if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return showErr(err, 'That email address doesn\'t look right.');
-      var regErr = regCheck();
+      var regErr = $('regBox').hidden ? '' : regCheck();
       if (regErr) return showErr(err, regErr);
       var btn = $('memSave'); btn.disabled = true;
 
@@ -2797,7 +2801,7 @@
               ($('memAdmin').checked || $('memBoard').checked) ? sb.from('members').update({ admin_rights: true, is_board: $('memBoard').checked }).eq('slip', slip) : null
             ]);
           })
-          .then(function () { return saveRegistry(slip); })
+          .then(function () { return $('memClass').value === 'certificated' ? saveRegistry(slip) : false; })
           .then(function () { return 'Slip ' + slip + ' added. Starting password: ' + pw; });
       } else {
         var m = memEditing;
@@ -2821,7 +2825,7 @@
           if (hadNote) return sb.from('member_notes').delete().eq('slip', m.slip);
         }).then(function (r) {
           if (r && r.error) throw new Error(r.error.message);
-          return m.is_admin ? false : saveRegistry(m.slip);
+          return hasReg(m) && $('memClass').value === 'certificated' ? saveRegistry(m.slip) : false;
         }).then(function (regSaved) {
           return 'Saved changes to slip ' + m.slip + '.' + (regSaved ? ' The registry was updated (the earlier version is kept).' : '');
         });
@@ -2838,7 +2842,8 @@
             $('memAdded').hidden = false;
           } else {
             memEditing = memRows.find(function (x) { return x.slip === memEditing.slip; }) || memEditing;
-            if (!memEditing.is_admin) fillRegistry(memEditing);   // shows the saved registry and its new earlier version
+            $('regBox').hidden = !hasReg(memEditing);
+            if (hasReg(memEditing)) fillRegistry(memEditing);   // shows the saved registry and its new earlier version
           }
         });
       }).catch(function (ex) { showErr(err, ex.message); })
