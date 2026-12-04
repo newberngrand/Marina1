@@ -2001,7 +2001,7 @@
       ['event_created', 'Event created'], ['event_updated', 'Event updated'], ['event_deleted', 'Event deleted'],
       ['document_uploaded', 'Document uploaded'], ['document_updated', 'Document updated'], ['document_deleted', 'Document deleted'], ['minutes_deleted', 'Minutes deleted (under review)'],
       ['registry_created', 'Registry started'], ['registry_updated', 'Registry updated'], ['registry_deleted', 'Registry deleted'],
-      ['slip_file_added', 'Slip file added'], ['slip_file_updated', 'Slip file note changed'], ['slip_file_deleted', 'Slip file deleted'],
+      ['slip_request_deleted', 'Slip request deleted'], ['slip_file_added', 'Slip file added'], ['slip_file_updated', 'Slip file note changed'], ['slip_file_deleted', 'Slip file deleted'],
       ['member_added', 'Slip added'], ['member_updated', 'Slip updated'], ['member_note_changed', 'Admin note changed'],
       ['password_set', 'Password set by admin'], ['ineligible_marked', 'Marked ineligible'], ['ineligible_removed', 'Eligibility restored'],
       ['announcement_sent', 'Email sent to members'], ['photo_added', 'Gallery photo added'], ['photo_updated', 'Gallery photo updated'], ['photo_deleted', 'Gallery photo deleted'],
@@ -2135,6 +2135,7 @@
       if ('can_vote' in d) parts.push(d.can_vote ? 'Voting on' : 'Voting off');
       return parts.join('; ');
     }
+    if (x.action === 'slip_request_deleted') return [d.email, d.arrival ? 'arriving ' + d.arrival : ''].filter(Boolean).join(', ');
     if (/^registry_/.test(x.action)) return d.initials ? 'Initials ' + d.initials : '';
     if (/^slip_file_/.test(x.action)) return (d.kind === 'photo' ? 'Photo: ' : 'Document: ') + (d.file || '');
     if (x.action === 'minutes_deleted') return (d.written_by ? 'Written by slip ' + d.written_by : d.uploaded_by ? 'Uploaded by slip ' + d.uploaded_by : '') + (d.as_admin ? ' (deleted as admin)' : '');
@@ -3023,6 +3024,18 @@
         drawSlipRequests();
         return;
       }
+      var del = e.target.closest('[data-sr-del]');
+      if (del) {   // deleted for good; the activity log keeps who did it and a full copy of the request
+        var dx = srRows.find(function (x) { return x.id === del.getAttribute('data-sr-del'); });
+        if (!dx || !confirm('Delete the slip request from ' + dx.first_name + ' ' + dx.last_name + (dx.vessel_name ? ' (' + dx.vessel_name + ')' : '') +
+          '?\n\nIt is removed from this list. A copy is kept in the Activity Log.')) return;
+        del.disabled = true;
+        sb.rpc('slip_request_delete', { p_id: dx.id }).then(function (r) {
+          if (r.error) { alert(r.error.message); del.disabled = false; return; }
+          loadSlipRequests();
+        });
+        return;
+      }
       var b = e.target.closest('[data-sr-save]'); if (!b) return;
       var id = b.getAttribute('data-sr-save'), card = b.closest('.hr-card');
       b.disabled = true;
@@ -3100,6 +3113,7 @@
             return '<option value="' + s + '"' + (s === x.status ? ' selected' : '') + '>' + SR_STATUS[s] + '</option>'; }).join('') + '</select></label>' +
           '<textarea rows="2" maxlength="2000" placeholder="Notes for the office (slip assigned, quote given&hellip;)">' + D.esc(x.admin_note || '') + '</textarea>' +
           '<button type="button" class="btn-sm btn-primary-sm" data-sr-save="' + x.id + '">Save</button>' +
+          '<button type="button" class="btn-sm btn-danger" data-sr-del="' + x.id + '">Delete</button>' +
         '</div></div>';
     }).join('') : '<p class="note">' + (srRows.length ? 'No slip requests match.' : 'No slip requests yet.') + '</p>';
   }
