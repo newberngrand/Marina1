@@ -997,14 +997,15 @@
     if (v.cast_via !== 'paper') return '';
     return ' <span class="vr-paper-tag" title="' + D.esc('Paper ballot entered by ' + enteredBy(v) +
       (v.entered_at ? ' on ' + D.fmtWhen(v.entered_at) : '') + (v.paper_note ? '. Note: ' + v.paper_note : '')) + '">Paper</span>' +
-      (v.paper_photo ? '<button type="button" class="vr-paper-photo" data-paper-view="' + D.esc(v.id) + '" title="View the ballot photo"><span class="note">photo</span></button>' : '') +
+      (v.paper_photo ? '<button type="button" class="vr-paper-photo" data-paper-view="' + D.esc(v.id) + '" title="' + D.esc('Open the ballot file: ' + paperFileName(v.paper_photo)) + '">' +
+        '<span class="note">' + (v.paper_thumb ? 'photo' : '&#128196; ' + D.esc(paperFileExt(v.paper_photo))) + '</span></button>' : '') +
       (v.paper_note ? '<div class="note">' + D.esc(v.paper_note) + '</div>' : '');
   }
 
   function paperActions(v) {
     if (v.cast_via !== 'paper') return '';
-    return '<label class="btn-sm" style="cursor:pointer" title="Add or replace the ballot photo">' + (v.paper_photo ? 'New photo' : 'Add photo') +
-      '<input type="file" accept="image/*" hidden data-paper-photo="' + D.esc(v.id) + '"></label> ' +
+    return '<label class="btn-sm" style="cursor:pointer" title="Attach or replace the ballot file (photo, scan, PDF or any file)">' + (v.paper_photo ? 'Replace file' : 'Attach file') +
+      '<input type="file" hidden data-paper-photo="' + D.esc(v.id) + '"></label> ' +
       '<button type="button" class="btn-sm btn-danger" data-paper-del="' + D.esc(v.id) + '">Remove</button>';
   }
 
@@ -1039,7 +1040,15 @@
     var v = paperVote(b.getAttribute('data-paper-view') || b.getAttribute('data-paper-del'));
     if (!v) return true;
     if (b.hasAttribute('data-paper-view')) {
-      signed(v.paper_photo).then(function (u) { if (u) D.openViewer(u, 'Paper ballot · slip ' + v.slip + (v.voter_name ? ' · ' + v.voter_name : '')); });
+      if (v.paper_thumb) {
+        signed(v.paper_photo).then(function (u) { if (u) D.openViewer(u, 'Paper ballot · slip ' + v.slip + (v.voter_name ? ' · ' + v.voter_name : '')); });
+      } else {
+        var win = window.open('', '_blank');
+        signed(v.paper_photo).then(function (u) {
+          if (!u) { if (win) win.close(); return alert('Sorry, that file could not be opened.'); }
+          if (win) win.location = u; else window.location = u;
+        });
+      }
       return true;
     }
     if (!confirm('Remove the paper ballot for slip ' + v.slip + (v.voter_name ? ' (' + v.voter_name + ')' : '') + ': ' + v.choice + '?\n\n' +
@@ -1051,13 +1060,32 @@
     return true;
   }
 
-  // Ballot photo: full picture plus a thumbnail, in marina-docs/paper-ballots/<event>/.
+  // Ballot file, in marina-docs/paper-ballots/<event>/. A picture the browser can read is stored as a
+  // full-size JPEG plus a thumbnail; anything else (PDF, Word, HEIC, ...) is stored as it is.
+  var STORE_TYPES = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'text/plain', 'text/csv', 'application/rtf',
+    'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/heic', 'image/heif', 'image/tiff', 'image/bmp', 'application/zip'];
+  var PAPER_MAX = 25 * 1024 * 1024;
+  function paperFileName(path) { return String(path || '').split('/').pop().replace(/^.*?-\d{13}-[a-z0-9]{1,4}-/i, ''); }
+  function paperFileExt(path) { var m = /\.([a-z0-9]{1,6})$/i.exec(path || ''); return m ? m[1].toUpperCase() : 'file'; }
   function uploadBallotPhoto(file, slip) {
     var base = 'paper-ballots/' + current.id + '/' + slip.replace(/[^\w-]+/g, '_') + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+    function asIs() {
+      if (file.size > PAPER_MAX) return Promise.reject(new Error('That file is over 25 MB. Please use a smaller scan or photo.'));
+      var path = base + '-' + safeName(file.name);
+      var type = STORE_TYPES.indexOf(file.type) !== -1 ? file.type : 'application/octet-stream';
+      return sb.storage.from('marina-docs').upload(path, file, { contentType: type }).then(function (r) {
+        if (r.error) throw new Error(r.error.message);
+        return { photo: path, thumb: null };
+      });
+    }
+    if (!/^image\//.test(file.type)) return asIs();
     var url = URL.createObjectURL(file);
     return D.loadImage(url).then(function (img) {
       return D.drawImage(img, 2400, false).then(function (full) { return D.drawImage(img, 320, false).then(function (th) { URL.revokeObjectURL(url); return [full, th]; }); });
-    }).then(function (b) {
+    }, function () { URL.revokeObjectURL(url); return null; }).then(function (b) {
+      if (!b) return asIs();   // a picture this browser can't open (e.g. HEIC): keep the original file
       return sb.storage.from('marina-docs').upload(base + '.jpg', b[0], { contentType: 'image/jpeg' }).then(function (r) {
         if (r.error) throw new Error(r.error.message);
         return sb.storage.from('marina-docs').upload(base + '_thumb.jpg', b[1], { contentType: 'image/jpeg' });
@@ -1065,7 +1093,7 @@
         if (r.error) throw new Error(r.error.message);
         return { photo: base + '.jpg', thumb: base + '_thumb.jpg' };
       });
-    }, function () { URL.revokeObjectURL(url); throw new Error('That file could not be read as a picture.'); });
+    });
   }
 
   function savePaper() {
@@ -1085,18 +1113,18 @@
     if (current.vote_closes_at && recvDate > new Date(current.vote_closes_at) &&
       !confirm('This ballot was received after voting closed (' + D.fmtWhen(current.vote_closes_at) + '). Record it anyway?')) return;
     if (!confirm('Record a paper ballot?\n\nSlip ' + slip + (name ? ' \u2013 ' + name : ' \u2013 ' + (m.owner_name || '')) + '\nVote: ' + choice +
-      '\nReceived: ' + (received ? D.fmtWhen(received) : 'today') + (file ? '\nWith photo: ' + file.name : '') + '\n\nVotes are final once recorded.')) return;
+      '\nReceived: ' + (received ? D.fmtWhen(received) : 'today') + (file ? '\nWith file: ' + file.name : '') + '\n\nVotes are final once recorded.')) return;
     $('vrPaperSave').disabled = true;
-    $('vrPaperSave').textContent = file ? 'Uploading photo\u2026' : 'Saving\u2026';
+    $('vrPaperSave').textContent = file ? 'Uploading file\u2026' : 'Saving\u2026';
     var up = file ? uploadBallotPhoto(file, slip) : Promise.resolve(null);
     up.then(function (ph) {
       return sb.rpc('record_paper_vote', { p_event: current.id, p_slip: slip, p_choice: choice, p_received_at: received,
         p_voter_name: name || null, p_note: note || null, p_photo: ph ? ph.photo : null, p_thumb: ph ? ph.thumb : null })
         .then(function (r) {
-          if (r.error) { if (ph) sb.storage.from('marina-docs').remove([ph.photo, ph.thumb]); throw new Error(r.error.message); }
+          if (r.error) { if (ph) sb.storage.from('marina-docs').remove([ph.photo, ph.thumb].filter(Boolean)); throw new Error(r.error.message); }
         });
     }).then(function () {
-      done.textContent = 'Recorded: slip ' + slip + (name ? ' (' + name + ')' : '') + ' \u2013 ' + choice + (file ? ', with photo' : '') + '.';
+      done.textContent = 'Recorded: slip ' + slip + (name ? ' (' + name + ')' : '') + ' \u2013 ' + choice + (file ? ', with file ' + file.name : '') + '.';
       done.hidden = false;
       $('vrPaperSlip').value = ''; $('vrPaperName').value = ''; $('vrPaperNote').value = ''; $('vrPaperPhoto').value = '';
       $('vrPaperChoice').value = '';
@@ -1114,7 +1142,7 @@
     var old = v.paper_photo ? [v.paper_photo, v.paper_thumb].filter(Boolean) : null;
     uploadBallotPhoto(file, v.slip).then(function (ph) {
       return sb.rpc('set_paper_vote_photo', { p_vote: v.id, p_photo: ph.photo, p_thumb: ph.thumb }).then(function (r) {
-        if (r.error) { sb.storage.from('marina-docs').remove([ph.photo, ph.thumb]); throw new Error(r.error.message); }
+        if (r.error) { sb.storage.from('marina-docs').remove([ph.photo, ph.thumb].filter(Boolean)); throw new Error(r.error.message); }
         if (old) sb.storage.from('marina-docs').remove(old);
         showResults(current);
       });
