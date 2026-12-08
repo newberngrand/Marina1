@@ -709,6 +709,13 @@ a.vote-tag.open { padding: 3px 10px; }
 .vr-total-head td:not(:first-child) { text-transform: none; letter-spacing: 0; font-size: 0.78rem; color: var(--muted); }
 .vr-turnout { margin: 0 0 14px; padding: 10px 14px; background: #f2f6fa; border-radius: 8px; color: var(--navy); font-size: 1rem; }
 .vote-choice { font-weight: 700; color: var(--navy); }
+.vr-paper { border: 1px solid #cfdcea; background: #f4f8fc; border-radius: 8px; padding: 8px 14px; margin: 0 0 14px; }
+.vr-paper summary { cursor: pointer; font-weight: 600; color: var(--navy); }
+.vr-paper .vr-exclude-form select, .vr-paper .vr-exclude-form input[type=date] { padding: 8px 10px; }
+.vr-paper .vr-paper-wide { flex: 2 1 280px; }
+.vr-paper-tag { display: inline-block; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px; border-radius: 4px; background: #e3ecf6; color: var(--navy); vertical-align: middle; }
+.vr-paper-photo { border: 0; padding: 0; background: none; cursor: zoom-in; vertical-align: middle; margin-left: 6px; }
+.vr-paper-photo img { height: 34px; width: auto; border-radius: 3px; border: 1px solid var(--line); display: block; }
 .btn-primary-sm { background: var(--navy); color: #fff; border-color: var(--navy); }
 .btn-primary-sm:hover { background: var(--navy-dark); }
 

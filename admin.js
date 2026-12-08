@@ -735,6 +735,7 @@
     $('vrShow').addEventListener('change', drawResults);
     $('vrCsv').addEventListener('click', downloadCsv);
     $('vrPrint').addEventListener('click', printResults);
+    setupPaper();
     $('vrExForm').addEventListener('submit', function (e) {
       e.preventDefault();
       var slips = $('vrExSlips').value.toUpperCase().split(/[\s,;]+/).map(function (s) { return s.trim(); }).filter(Boolean);
@@ -743,6 +744,7 @@
       excludeSlips(slips, $('vrExReason').value || DEFAULT_REASON);
     });
     $('vrRows').addEventListener('click', function (e) {
+      if (paperRowClick(e)) return;
       var b = e.target.closest('button[data-ex]');
       if (!b || !current) return;
       var slip = b.getAttribute('data-slip');
@@ -799,12 +801,14 @@
     $('voteResults').hidden = false;
     if (!same) $('voteResults').scrollIntoView({ behavior: 'smooth', block: 'start' });
     Promise.all([
-      sb.from('members').select('slip, owner_name, active, is_admin, can_vote').eq('is_admin', false),
-      sb.from('votes').select('slip, choice, cast_at, voter_name, voter_email').eq('event_id', ev.id),
+      sb.from('members').select('slip, owner_name, active, is_admin, can_vote, member_class, user_id'),
+      sb.from('votes').select('id, slip, choice, cast_at, voter_name, voter_email, cast_via, cast_by, paper_photo, paper_thumb, paper_note, entered_at').eq('event_id', ev.id),
       sb.from('vote_exclusions').select('slip, reason').eq('event_id', ev.id)
     ]).then(function (r) {
       $('vrOwnerHead').textContent = groupBallot(ev) ? 'Owner / name' : 'Owner';
       var all = r[1].data || [];
+      paperPrep(ev, r[0].data || []);
+      r[0].data = (r[0].data || []).filter(function (m) { return !m.is_admin; });
       var named = all.filter(function (v) { return v.voter_name; })
         .sort(function (a, b) { return a.cast_at < b.cast_at ? -1 : 1; })
         .map(function (v) { return { slip: v.slip, owner: v.voter_name, email: v.voter_email || '', vote: v, excluded: null, named: true }; });
@@ -818,6 +822,7 @@
       if (!ownersBallot(ev)) resultRows = resultRows.filter(function (x) { return x.vote; });
       resultRows = resultRows.concat(named);
       drawResults();
+      paperThumbs();
     });
   }
 
@@ -829,21 +834,25 @@
       if (show === 'voted' && !r.vote) return false;
       if (show === 'not' && (r.vote || r.excluded)) return false;
       if (show === 'excluded' && !r.excluded) return false;
+      if (show === 'paper' && !(r.vote && r.vote.cast_via === 'paper')) return false;
       return !f || (r.slip + ' ' + r.owner + ' ' + (r.email || '')).toLowerCase().indexOf(f) !== -1;
     });
     $('vrRows').innerHTML = rows.length ? rows.map(function (r) {
-      var status = r.vote ? '<span class="vote-choice">' + D.esc(r.vote.choice) + '</span>'
+      var status = r.vote ? '<span class="vote-choice">' + D.esc(r.vote.choice) + '</span>' + paperBadge(r.vote)
         : r.excluded ? '<span class="inactive">Ineligible</span> <span class="note">' + D.esc(r.excluded) + '</span>'
         : '<span class="note">Not voted</span>';
-      var action = r.vote ? ''
+      var action = r.vote ? paperActions(r.vote)
         : r.excluded ? '<button type="button" class="btn-sm" data-ex="remove" data-slip="' + D.esc(r.slip) + '">Restore</button>'
-        : (open ? '<button type="button" class="btn-sm btn-danger" data-ex="add" data-slip="' + D.esc(r.slip) + '">Ineligible</button>' : '');
+        : '<button type="button" class="btn-sm" data-paper-new="' + D.esc(r.slip) + '" title="Record a paper ballot for this slip">Paper</button> ' +
+          (open ? '<button type="button" class="btn-sm btn-danger" data-ex="add" data-slip="' + D.esc(r.slip) + '">Ineligible</button>' : '');
       return '<tr' + (r.excluded ? ' class="row-inactive"' : '') + '><td><strong>' + D.esc(r.slip) + '</strong></td><td>' + D.esc(r.owner) +
         (r.email ? '<div class="note">' + D.esc(r.email) + '</div>' : '') + '</td>' +
         '<td>' + status + '</td>' +
         '<td class="note">' + (r.vote ? D.esc(D.fmtWhen(r.vote.cast_at)) : '') + '</td>' +
         '<td class="row-actions">' + action + '</td></tr>';
     }).join('') : '<tr><td colspan="5" class="note">' + (groupBallot(current) ? 'No votes yet.' : 'No slips match.') + '</td></tr>';
+    var paperN = resultRows.filter(function (x) { return x.vote && x.vote.cast_via === 'paper'; }).length;
+    var paperNote = paperN ? ' &middot; ' + paperN + ' on paper' : '';
 
     // Running totals (all slips, not just the filtered rows). Ineligible slips don't count.
     var choices = D.ballotChoices(current);
@@ -860,7 +869,7 @@
       // No fixed list of voters, so show each choice as a share of the votes cast.
       var namedCast = resultRows.filter(function (x) { return x.named; }).length, ownerCast = cast - namedCast;
       $('vrTurnout').innerHTML = '<strong>' + cast + '</strong> vote' + (cast === 1 ? '' : 's') + ' cast' +
-        (ownersBallot(current) ? ' &middot; ' + ownerCast + ' of ' + eligible + ' owner slips (' + pct(ownerCast, eligible) + ') &middot; ' + namedCast + ' by name on shared logins' : '') +
+        (ownersBallot(current) ? ' &middot; ' + ownerCast + ' of ' + eligible + ' owner slips (' + pct(ownerCast, eligible) + ') &middot; ' + namedCast + ' by name on shared logins' : '') + paperNote +
         (excluded ? ' &middot; <span class="inactive">' + excluded + ' ineligible</span>' : '') + '<br>' +
         choices.map(function (c) { return D.esc(c) + ': <strong>' + counts[c] + '</strong> (' + pct(counts[c], cast) + ')'; }).join(' &middot; ');
       $('vrTotals').innerHTML =
@@ -875,7 +884,7 @@
       return;
     }
     $('vrTurnout').innerHTML = '<strong>' + cast + '</strong> of <strong>' + eligible + '</strong> eligible slips have voted &middot; <strong>' +
-      pct(cast, eligible) + '</strong> turnout' +
+      pct(cast, eligible) + '</strong> turnout' + paperNote +
       (excluded ? ' &middot; <span class="inactive">' + excluded + ' ineligible</span>' : '') + '<br>' +
       choices.map(function (c) {
         return D.esc(c) + ': <strong>' + counts[c] + '</strong> (' + pct(counts[c], eligible) + ')';
@@ -900,9 +909,12 @@
   function downloadCsv() {
     if (!current) return;
     function q(s) { return '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"'; }
-    var lines = [['Slip', groupBallot(current) ? 'Owner / name' : 'Owner', 'Email (shared logins)', 'Vote', 'Cast at (Eastern)'].map(q).join(',')];
+    var lines = [['Slip', groupBallot(current) ? 'Owner / name' : 'Owner', 'Email (shared logins)', 'Vote', 'Cast at (Eastern)', 'How cast', 'Paper ballot note', 'Entered by'].map(q).join(',')];
     resultRows.forEach(function (r) {
-      lines.push([r.slip, r.owner, r.email || '', rowStatus(r), r.vote ? D.fmtWhen(r.vote.cast_at) : ''].map(q).join(','));
+      var v = r.vote, paper = v && v.cast_via === 'paper';
+      lines.push([r.slip, r.owner, r.email || '', rowStatus(r), v ? D.fmtWhen(v.cast_at) : '',
+        v ? ({ website: 'Website', email: 'Email button', paper: 'Paper ballot' })[v.cast_via] || v.cast_via : '',
+        paper ? v.paper_note || '' : '', paper ? enteredBy(v) : ''].map(q).join(','));
     });
     var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a');
@@ -922,11 +934,191 @@
       '<h2>' + D.esc(current.title) + '</h2><p>' + D.esc(D.voteWindowText(current)) + '. Printed ' + D.esc(D.fmtWhen(new Date().toISOString())) + '.</p>' +
       '<table><thead><tr><th>Slip</th><th>' + (groupBallot(current) ? 'Name' : 'Owner') + '</th><th>Vote</th><th>Cast</th><th></th></tr></thead><tbody>' +
       resultRows.map(function (r) {
-        return '<tr><td>' + D.esc(r.slip) + '</td><td>' + D.esc(r.owner) + '</td><td>' + D.esc(rowStatus(r)) + '</td><td>' + (r.vote ? D.esc(D.fmtWhen(r.vote.cast_at)) : '') + '</td><td></td></tr>';
+        return '<tr><td>' + D.esc(r.slip) + '</td><td>' + D.esc(r.owner) + '</td><td>' + D.esc(rowStatus(r)) + '</td><td>' + (r.vote ? D.esc(D.fmtWhen(r.vote.cast_at)) : '') + '</td><td>' + (r.vote && r.vote.cast_via === 'paper' ? 'Paper' : '') + '</td></tr>';
       }).join('') + '</tbody><tfoot>' + $('vrTotals').innerHTML + '</tfoot></table></body></html>');
     w.document.close();
     w.focus();
     w.print();
+  }
+
+  /* ---------- Paper ballots (recorded by an admin, optionally with a photo) ---------- */
+  var paperSlipInfo = {}, paperUsers = {};
+
+  function setupPaper() {
+    $('vrPaperForm').addEventListener('submit', function (e) { e.preventDefault(); savePaper(); });
+    $('vrPaperSlip').addEventListener('input', paperSlipChanged);
+    $('vrRows').addEventListener('change', function (e) {
+      if (e.target.matches('input[data-paper-photo]')) setPaperPhoto(e.target);
+    });
+  }
+
+  function todayStr() {
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  // Called each time results load: who can be entered, and who entered paper votes.
+  function paperPrep(ev, members) {
+    var aud = ev.audience && ev.audience.length ? ev.audience : ['certificated'];
+    paperSlipInfo = {}; paperUsers = {};
+    members.forEach(function (m) {
+      if (m.user_id) paperUsers[m.user_id] = m.slip + (m.owner_name ? ' (' + m.owner_name + ')' : '');
+      if (!m.active || m.is_admin || aud.indexOf(m.member_class) === -1) return;
+      if (m.member_class === 'certificated' && !m.can_vote) return;
+      paperSlipInfo[m.slip] = m;
+    });
+    var slips = Object.keys(paperSlipInfo).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
+    $('vrPaperSlips').innerHTML = slips.map(function (s) {
+      return '<option value="' + D.esc(s) + '">' + D.esc(paperSlipInfo[s].owner_name || '') + '</option>';
+    }).join('');
+    var prev = $('vrPaperChoice').value;
+    $('vrPaperChoice').innerHTML = '<option value="">Choose&hellip;</option>' + D.ballotChoices(ev).map(function (c) {
+      return '<option' + (c === prev ? ' selected' : '') + '>' + D.esc(c) + '</option>';
+    }).join('');
+    if (!$('vrPaperDate').value) $('vrPaperDate').value = todayStr();
+    $('vrPaperDate').max = todayStr();
+    paperSlipChanged();
+  }
+
+  function paperSlipChanged() {
+    var s = $('vrPaperSlip').value.trim().toUpperCase(), m = paperSlipInfo[s];
+    var shared = !!(m && m.member_class !== 'certificated');
+    $('vrPaperNameWrap').hidden = !shared;
+    $('vrPaperName').required = shared;
+    var row = resultRows.find(function (r) { return r.slip === s && !r.named; });
+    $('vrPaperWho').textContent = !s ? '' : !m ? 'Slip ' + s + ' is not a voting slip for this ballot.'
+      : (m.owner_name || 'Slip ' + s) + (shared ? ' (shared login: type the name on the ballot)' : '') +
+        (row && row.vote ? ' has already voted (' + row.vote.choice + ').' : row && row.excluded ? ' is ineligible (' + row.excluded + ').' : '');
+  }
+
+  function enteredBy(v) { return v.cast_by ? paperUsers[v.cast_by] || 'an admin' : ''; }
+
+  function paperBadge(v) {
+    if (v.cast_via !== 'paper') return '';
+    return ' <span class="vr-paper-tag" title="' + D.esc('Paper ballot entered by ' + enteredBy(v) +
+      (v.entered_at ? ' on ' + D.fmtWhen(v.entered_at) : '') + (v.paper_note ? '. Note: ' + v.paper_note : '')) + '">Paper</span>' +
+      (v.paper_photo ? '<button type="button" class="vr-paper-photo" data-paper-view="' + D.esc(v.id) + '" title="View the ballot photo"><span class="note">photo</span></button>' : '') +
+      (v.paper_note ? '<div class="note">' + D.esc(v.paper_note) + '</div>' : '');
+  }
+
+  function paperActions(v) {
+    if (v.cast_via !== 'paper') return '';
+    return '<label class="btn-sm" style="cursor:pointer" title="Add or replace the ballot photo">' + (v.paper_photo ? 'New photo' : 'Add photo') +
+      '<input type="file" accept="image/*" hidden data-paper-photo="' + D.esc(v.id) + '"></label> ' +
+      '<button type="button" class="btn-sm btn-danger" data-paper-del="' + D.esc(v.id) + '">Remove</button>';
+  }
+
+  function paperVote(id) {
+    var r = resultRows.find(function (x) { return x.vote && x.vote.id === id; });
+    return r && r.vote;
+  }
+
+  // Load small pictures of the ballot photos into the list.
+  function paperThumbs() {
+    resultRows.forEach(function (r) {
+      var v = r.vote;
+      if (!v || !v.paper_thumb) return;
+      signed(v.paper_thumb).then(function (u) {
+        var b = document.querySelector('.vr-paper-photo[data-paper-view="' + v.id + '"]');
+        if (b && u) b.innerHTML = '<img src="' + u + '" alt="Ballot photo for slip ' + D.esc(v.slip) + '">';
+      });
+    });
+  }
+
+  function paperRowClick(e) {
+    var b = e.target.closest('[data-paper-view],[data-paper-del],[data-paper-new]');
+    if (!b || !current) return false;
+    if (b.hasAttribute('data-paper-new')) {
+      $('vrPaperBox').open = true;
+      $('vrPaperSlip').value = b.getAttribute('data-paper-new');
+      paperSlipChanged();
+      $('vrPaperBox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      $('vrPaperChoice').focus();
+      return true;
+    }
+    var v = paperVote(b.getAttribute('data-paper-view') || b.getAttribute('data-paper-del'));
+    if (!v) return true;
+    if (b.hasAttribute('data-paper-view')) {
+      signed(v.paper_photo).then(function (u) { if (u) D.openViewer(u, 'Paper ballot · slip ' + v.slip + (v.voter_name ? ' · ' + v.voter_name : '')); });
+      return true;
+    }
+    if (!confirm('Remove the paper ballot for slip ' + v.slip + (v.voter_name ? ' (' + v.voter_name + ')' : '') + ': ' + v.choice + '?\n\n' +
+      'Only do this if it was entered by mistake. The Activity Log keeps who removed it and a copy of the vote.')) return true;
+    sb.rpc('delete_paper_vote', { p_vote: v.id }).then(function (r) {
+      if (r.error) return alert(r.error.message);
+      showResults(current); loadEvents();
+    });
+    return true;
+  }
+
+  // Ballot photo: full picture plus a thumbnail, in marina-docs/paper-ballots/<event>/.
+  function uploadBallotPhoto(file, slip) {
+    var base = 'paper-ballots/' + current.id + '/' + slip.replace(/[^\w-]+/g, '_') + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+    var url = URL.createObjectURL(file);
+    return D.loadImage(url).then(function (img) {
+      return D.drawImage(img, 2400, false).then(function (full) { return D.drawImage(img, 320, false).then(function (th) { URL.revokeObjectURL(url); return [full, th]; }); });
+    }).then(function (b) {
+      return sb.storage.from('marina-docs').upload(base + '.jpg', b[0], { contentType: 'image/jpeg' }).then(function (r) {
+        if (r.error) throw new Error(r.error.message);
+        return sb.storage.from('marina-docs').upload(base + '_thumb.jpg', b[1], { contentType: 'image/jpeg' });
+      }).then(function (r) {
+        if (r.error) throw new Error(r.error.message);
+        return { photo: base + '.jpg', thumb: base + '_thumb.jpg' };
+      });
+    }, function () { URL.revokeObjectURL(url); throw new Error('That file could not be read as a picture.'); });
+  }
+
+  function savePaper() {
+    if (!current) return;
+    var err = $('vrPaperError'), done = $('vrPaperDone');
+    err.hidden = true; done.hidden = true;
+    var slip = $('vrPaperSlip').value.trim().toUpperCase(), choice = $('vrPaperChoice').value;
+    var name = $('vrPaperName').value.trim(), note = $('vrPaperNote').value.trim(), day = $('vrPaperDate').value;
+    var file = $('vrPaperPhoto').files[0], m = paperSlipInfo[slip];
+    if (!m) return showErr(err, 'Slip ' + (slip || '?') + ' is not a voting slip for this ballot.');
+    if (!choice) return showErr(err, 'Please choose the vote marked on the ballot.');
+    if (m.member_class !== 'certificated' && !name) return showErr(err, 'Please type the voter\u2019s name from the ballot.');
+    // Received today: use the current time. An earlier day: noon that day.
+    var received = null;
+    if (day && day !== todayStr()) { var p = day.split('-'); received = new Date(+p[0], +p[1] - 1, +p[2], 12, 0, 0).toISOString(); }
+    var recvDate = received ? new Date(received) : new Date();
+    if (current.vote_closes_at && recvDate > new Date(current.vote_closes_at) &&
+      !confirm('This ballot was received after voting closed (' + D.fmtWhen(current.vote_closes_at) + '). Record it anyway?')) return;
+    if (!confirm('Record a paper ballot?\n\nSlip ' + slip + (name ? ' \u2013 ' + name : ' \u2013 ' + (m.owner_name || '')) + '\nVote: ' + choice +
+      '\nReceived: ' + (received ? D.fmtWhen(received) : 'today') + (file ? '\nWith photo: ' + file.name : '') + '\n\nVotes are final once recorded.')) return;
+    $('vrPaperSave').disabled = true;
+    $('vrPaperSave').textContent = file ? 'Uploading photo\u2026' : 'Saving\u2026';
+    var up = file ? uploadBallotPhoto(file, slip) : Promise.resolve(null);
+    up.then(function (ph) {
+      return sb.rpc('record_paper_vote', { p_event: current.id, p_slip: slip, p_choice: choice, p_received_at: received,
+        p_voter_name: name || null, p_note: note || null, p_photo: ph ? ph.photo : null, p_thumb: ph ? ph.thumb : null })
+        .then(function (r) {
+          if (r.error) { if (ph) sb.storage.from('marina-docs').remove([ph.photo, ph.thumb]); throw new Error(r.error.message); }
+        });
+    }).then(function () {
+      done.textContent = 'Recorded: slip ' + slip + (name ? ' (' + name + ')' : '') + ' \u2013 ' + choice + (file ? ', with photo' : '') + '.';
+      done.hidden = false;
+      $('vrPaperSlip').value = ''; $('vrPaperName').value = ''; $('vrPaperNote').value = ''; $('vrPaperPhoto').value = '';
+      $('vrPaperChoice').value = '';
+      showResults(current); loadEvents();
+      $('vrPaperSlip').focus();
+    }, function (ex) { showErr(err, ex.message); }).then(function () {
+      $('vrPaperSave').disabled = false; $('vrPaperSave').textContent = 'Record Paper Ballot';
+    });
+  }
+
+  function setPaperPhoto(input) {
+    var v = paperVote(input.getAttribute('data-paper-photo')), file = input.files[0];
+    input.value = '';
+    if (!v || !file) return;
+    var old = v.paper_photo ? [v.paper_photo, v.paper_thumb].filter(Boolean) : null;
+    uploadBallotPhoto(file, v.slip).then(function (ph) {
+      return sb.rpc('set_paper_vote_photo', { p_vote: v.id, p_photo: ph.photo, p_thumb: ph.thumb }).then(function (r) {
+        if (r.error) { sb.storage.from('marina-docs').remove([ph.photo, ph.thumb]); throw new Error(r.error.message); }
+        if (old) sb.storage.from('marina-docs').remove(old);
+        showResults(current);
+      });
+    }).catch(function (ex) { alert(ex.message); });
   }
 
   /* ---------- Documents ---------- */
@@ -1993,7 +2185,7 @@
     ['Member activity', [
       ['login', 'Logged in'], ['logout', 'Logged out'], ['login_failed', 'Failed login'],
       ['view_portal', 'Opened member portal'], ['view_event', 'Viewed event'], ['open_document', 'Opened document'],
-      ['vote_cast', 'Voted'], ['change_password', 'Changed own password'],
+      ['vote_cast', 'Voted'], ['paper_vote_removed', 'Paper ballot removed'], ['change_password', 'Changed own password'],
       ['reset_requested', 'Requested password reset'], ['reset_password_done', 'Reset password (email link)']
     ]],
     ['Admin changes', [
@@ -2125,7 +2317,8 @@
 
   function detailText(x) {
     var d = x.details || {}, parts = [];
-    if (x.action === 'vote_cast') return 'Slip ' + (d.slip || '') + ': ' + (d.choice || '');
+    if (x.action === 'vote_cast') return 'Slip ' + (d.slip || '') + (d.voter ? ' (' + d.voter + ')' : '') + ': ' + (d.choice || '') + (d.paper ? ' (paper ballot entered by admin)' : '');
+    if (x.action === 'paper_vote_removed') return 'Slip ' + (d.slip || '') + (d.voter ? ' (' + d.voter + ')' : '') + ': ' + (d.choice || '');
     if (x.action === 'slip_search') return d.found ? 'Found' + (d.from_link ? ' (shared link)' : '') : 'Not found' + (d.query ? ' ("' + d.query + '")' : '');
     if (x.action === 'ineligible_marked' || x.action === 'ineligible_removed') return 'Slip ' + (d.slip || '') + (d.reason ? ' (' + d.reason + ')' : '');
     if (x.action === 'member_updated') {

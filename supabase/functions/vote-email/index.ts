@@ -67,8 +67,10 @@ Deno.serve(async (req) => {
   if (!ev) return json(404, { error: "No such event" });
 
   const receipt = await receiptNo(eventId, slip, vote.cast_at);
-  const castBy = vote.cast_via === "email" ? "" : caster && caster.slip !== slip ? `${caster.slip} (${caster.owner_name})` : "";
-  const via = vote.cast_via === "email" ? row("Voted by", "Email ballot button") : "";
+  const paper = vote.cast_via === "paper";
+  const castBy = vote.cast_via === "email" || paper ? "" : caster && caster.slip !== slip ? `${caster.slip} (${caster.owner_name})` : "";
+  const via = vote.cast_via === "email" ? row("Voted by", "Email ballot button")
+    : paper ? row("Voted by", "Paper ballot" + (caster ? ", entered by " + esc(caster.owner_name || caster.slip) : "")) : "";
   const result: Record<string, unknown> = { receipt };
   // On a cruiser poll the voter is a named person on a shared login, and there is no fixed list of voters.
   const named = vote.voter_name ? esc(vote.voter_name) + " &middot; " + esc(slip) + " login" : "";
@@ -88,10 +90,11 @@ Deno.serve(async (req) => {
           ${row("Ballot", esc(ev.title))}
           ${row(named ? "Voter" : "Slip", voterLabel)}
           ${row("Your vote", esc(vote.choice))}
-          ${row("Recorded", esc(when(vote.cast_at)))}
+          ${row(paper ? "Received" : "Recorded", esc(when(vote.cast_at)))}
           ${castBy ? row("Cast from login", esc(castBy)) : ""}${via}
           ${row("Receipt no.", esc(receipt))}
         </table>
+        ${paper ? `<p>Your paper ballot was received by the marina and entered on the website by the office.</p>` : ""}
         <p style="color:#5c6b7a;font-size:13px">Votes are final and can't be changed. If you did not cast this vote, please contact the marina office right away.</p>`);
       const r = await send([voterEmail], `Vote receipt: ${ev.title}${vote.voter_name ? "" : ` (slip ${slip})`}`, html);
       result.receipt_email = r;

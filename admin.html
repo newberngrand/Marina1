@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin | New Bern Grand Marina</title>
 <meta name="robots" content="noindex, nofollow">
-<link rel="stylesheet" href="style.css?v=202612011400">
-<script src="site-look.js?v=202612011400"></script>
+<link rel="stylesheet" href="style.css?v=202612081200">
+<script src="site-look.js?v=202612081200"></script>
 </head>
 <body data-member-portal>
 
@@ -420,12 +420,42 @@
             <div class="member-login-error" id="vrExError" hidden></div>
             <div class="member-login-note" id="vrExDone" hidden></div>
           </details>
+          <details class="vr-paper" id="vrPaperBox">
+            <summary>Record a paper ballot</summary>
+            <form id="vrPaperForm" class="vr-exclude-form">
+              <label>Slip
+                <input type="text" id="vrPaperSlip" list="vrPaperSlips" placeholder="A12" autocapitalize="characters" spellcheck="false" required>
+                <datalist id="vrPaperSlips"></datalist>
+              </label>
+              <label id="vrPaperNameWrap" hidden>Voter's name (as written on the ballot)
+                <input type="text" id="vrPaperName" maxlength="80">
+              </label>
+              <label>Vote
+                <select id="vrPaperChoice" class="reason-select" required></select>
+              </label>
+              <label>Date received
+                <input type="date" id="vrPaperDate" required>
+              </label>
+              <label class="vr-paper-wide">Note (optional)
+                <input type="text" id="vrPaperNote" maxlength="300" placeholder="e.g. Dropped at the office, signed by owner">
+              </label>
+              <label class="vr-paper-wide">Photo or scan of the ballot (optional)
+                <input type="file" id="vrPaperPhoto" accept="image/*">
+              </label>
+              <button type="submit" class="btn-sm btn-primary-sm" id="vrPaperSave">Record Paper Ballot</button>
+            </form>
+            <p class="note" id="vrPaperWho" style="margin:6px 0 0"></p>
+            <p class="note" style="margin:6px 0 0">The same rules apply as online: one vote per slip, voting slips only, and not ineligible slips. The owner gets the usual vote receipt email, and the vote counts in the totals below marked <span class="vr-paper-tag">Paper</span>. A paper ballot entered by mistake can be removed from the list; the Activity Log keeps a copy.</p>
+            <div class="member-login-error" id="vrPaperError" hidden></div>
+            <div class="member-login-note" id="vrPaperDone" hidden></div>
+          </details>
           <div class="vr-filter">
             <input type="search" class="admin-search" id="vrSearch" placeholder="Search slip or owner">
             <select id="vrShow" class="admin-search" style="max-width:200px">
               <option value="all">All slips</option>
               <option value="voted">Voted</option>
               <option value="not">Not voted</option>
+              <option value="paper">Paper ballots</option>
               <option value="excluded">Ineligible</option>
             </select>
           </div>
@@ -874,9 +904,9 @@
 </footer>
 
 <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
-<script src="member-login.js?v=202612011400"></script>
-<script src="member-data.js?v=202612011400"></script>
-<script src="video-utils.js?v=202612011400"></script>
-<script src="admin.js?v=202612011400"></script>
+<script src="member-login.js?v=202612081200"></script>
+<script src="member-data.js?v=202612081200"></script>
+<script src="video-utils.js?v=202612081200"></script>
+<script src="admin.js?v=202612081200"></script>
 </body>
 </html>
