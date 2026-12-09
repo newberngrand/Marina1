@@ -9,14 +9,19 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
 var S = 0.8;                 // feet per SVG unit (a 30' slip is ~37 units long)
 var CX = 1000, CY = 800;     // SVG point placed at the world origin
 var DOCK_H = 1.8;            // dock deck height above the water, feet
 var LAND_H = 5;              // riverwalk / bulkhead height, feet
 var EYE = 5.4;               // eye height above whatever you stand on
-var FLY_H = 140;             // bird's-eye height
 var WALK = 7, JOG = 16;      // feet per second
+// Free flight: fly anywhere over the marina and town, from just above the water up to FLY_MAX feet
+var FLY_MIN = 2.5;           // closest you can get to the water, a dock, a roof or the ground, feet
+var FLY_MAX = 1200;          // ceiling, feet
+var FLY_BOUNDS = [-2400, -2300, 4400, 3400]; // SVG x0, y0, x1, y1 you can fly within
 
 var $ = function (id) { return document.getElementById(id); };
 var wrap = $('dwWrap'), canvas = $('dwCanvas');
@@ -159,6 +164,118 @@ function labelSprite(text, bg, fg, wFeet, opts) {
   return sp;
 }
 
+// ---------- foliage ----------
+function leafTexture() { // a 2x2 atlas of leaf clusters on a see-through background (light, so each tree's color tints it)
+  var N = 512;
+  var t = canvasTex(N, N, function (x) {
+    var rnd = mulberry32(77);
+    x.clearRect(0, 0, N, N);
+    for (var q = 0; q < 4; q++) {
+      var ox = (q % 2) * N / 2, oy = Math.floor(q / 2) * N / 2, H = N / 4;
+      for (var i = 0; i < 260; i++) {
+        var a = rnd() * 6.283, d = Math.pow(rnd(), 0.6) * H * 0.82, lx = ox + H + Math.cos(a) * d, ly = oy + H + Math.sin(a) * d;
+        var len = 9 + rnd() * 9, wid = len * (0.42 + rnd() * 0.2), ang = rnd() * 6.283;
+        var l = 38 + rnd() * 34 - (d / H) * 6;  // a little darker toward the inside of the cluster
+        x.save(); x.translate(lx, ly); x.rotate(ang);
+        x.fillStyle = 'hsl(' + (78 + rnd() * 30) + ',' + (32 + rnd() * 22) + '%,' + l + '%)';
+        x.beginPath(); x.moveTo(-len / 2, 0); x.quadraticCurveTo(0, -wid, len / 2, 0); x.quadraticCurveTo(0, wid, -len / 2, 0); x.fill();
+        x.strokeStyle = 'rgba(40,50,20,.35)'; x.lineWidth = 0.8; x.beginPath(); x.moveTo(-len / 2, 0); x.lineTo(len / 2, 0); x.stroke(); // midrib
+        x.restore();
+      }
+    }
+  });
+  t.anisotropy = maxAniso; t.generateMipmaps = true;
+  return t;
+}
+function leafCrown(n, R) { // n leaf cards scattered through a sphere of radius R, lit as one rounded canopy
+  var rnd = mulberry32(n * 7 + 3), pos = [], nor = [], uv = [], q = new THREE.Quaternion(), e = new THREE.Euler();
+  var corners = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
+  for (var i = 0; i < n; i++) {
+    var u = rnd() * 2 - 1, th = rnd() * 6.283, s = Math.sqrt(1 - u * u), rr = R * (0.45 + 0.55 * Math.pow(rnd(), 0.5));
+    var cx = s * Math.cos(th) * rr, cy = u * rr * 0.9, cz = s * Math.sin(th) * rr, size = R * (0.3 + rnd() * 0.22);
+    var out = new THREE.Vector3(cx, cy + R * 0.25, cz).normalize();
+    q.setFromEuler(e.set(rnd() * 6.283, rnd() * 6.283, rnd() * 6.283));
+    var qa = (rnd() * 4) | 0, u0 = (qa % 2) * 0.5, v0 = Math.floor(qa / 2) * 0.5;
+    corners.forEach(function (c) {
+      var p = new THREE.Vector3(c[0] * size, c[1] * size, 0).applyQuaternion(q);
+      pos.push(cx + p.x, cy + p.y, cz + p.z);
+      nor.push(out.x, out.y, out.z);
+      uv.push(u0 + (c[0] * 0.5 + 0.5) * 0.5, v0 + (c[1] * 0.5 + 0.5) * 0.5);
+    });
+  }
+  var g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return g;
+}
+
+// Woods and neighborhoods beyond the modeled waterfront: leafy trees in clumps and simple clapboard houses, thinning
+// out with distance (the haze hides the rest). o: x0..x1, y0..y1 (SVG), base height, seed, houses (share),
+// ok(x, y) where things may go, dense(x, y) 0..1 how wooded.
+function countryside(leafMat, o) {
+  var rnd = mulberry32(o.seed), step = lowPower ? 150 : 105, T = [], H = [];
+  var clump = function (x, y) { return 0.5 + 0.22 * Math.sin(x * 0.0041 + o.seed) * Math.cos(y * 0.0037 - o.seed) + 0.18 * Math.sin((x + y) * 0.011) + 0.1 * Math.cos(x * 0.023 - y * 0.017); };
+  for (var y = o.y0; y < o.y1; y += step) for (var x = o.x0; x < o.x1; x += step) {
+    var px = x + (rnd() - 0.5) * step, py = y + (rnd() - 0.5) * step;
+    if (!o.ok(px, py)) continue;
+    var dist = Math.hypot(px - 1000, py - 600), keep = dist < 2000 ? 1 : Math.max(0.15, Math.pow(2000 / dist, 1.3));
+    if (rnd() > keep) continue;
+    var f = Math.max(0, Math.min(1, clump(px, py))) * o.dense(px, py);
+    if (rnd() < o.houses * (1 - f * 0.8)) H.push([px, py, 24 + rnd() * 22, 26 + rnd() * 26, rnd() < 0.7 ? 1 : 2, rnd()]);
+    var nT = rnd() < f ? 2 + (rnd() * 2 | 0) : (rnd() < 0.35 ? 1 : 0);
+    for (var k = 0; k < nT; k++) T.push([px + (rnd() - 0.5) * step * 0.9, py + (rnd() - 0.5) * step * 0.9, 10 + rnd() * 10]);
+  }
+  // Split into big tiles so whatever is off-screen is skipped. These all live on layer 1: the camera sees them, but
+  // the water's mirror render and the shadow map leave them out (they're far off and would cost a lot to draw twice).
+  var TILE = 2600, tiles = {};
+  T.forEach(function (t) { var k = Math.floor(t[0] / TILE) + ',' + Math.floor(t[1] / TILE); (tiles[k] = tiles[k] || { T: [], H: [] }).T.push(t); });
+  H.forEach(function (h) { var k = Math.floor(h[0] / TILE) + ',' + Math.floor(h[1] / TILE); (tiles[k] = tiles[k] || { T: [], H: [] }).H.push(h); });
+  var m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
+  var coreG = new THREE.IcosahedronGeometry(1, 0), leafG = leafCrown(lowPower ? 10 : 16, 1), coreM = new THREE.MeshStandardMaterial({ roughness: 1, flatShading: false });
+  var cols = ['#ffffff', '#f3e6b8', '#cfe0ea', '#d8e2c8', '#ffffff', '#efe2d2', '#e9d9c4', '#c9d4d9'], roofs = ['#4a4d52', '#5a4a40', '#3d4247', '#6b6f73', '#7a3b2e', '#54585e'];
+  var wallG = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), roofG = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).translate(0, 0.5, 0);
+  var wallM = new THREE.MeshStandardMaterial({ map: facadeTexture(FACADES.siding), roughness: 0.85 }), roofM = new THREE.MeshStandardMaterial({ roughness: 0.9 });
+  var put = function (mesh) { mesh.layers.set(1); mesh.receiveShadow = true; mesh.computeBoundingSphere(); scene.add(mesh); };
+  Object.keys(tiles).forEach(function (key) {
+    var tt = tiles[key];
+    if (tt.T.length) {
+      var core = new THREE.InstancedMesh(coreG, coreM, tt.T.length), leaf = new THREE.InstancedMesh(leafG, leafMat, tt.T.length);
+      tt.T.forEach(function (t, i) {
+        var r = t[2] * S * 1.2, h = r * (0.8 + rnd() * 0.5), hue = 0.22 + rnd() * 0.08;
+        q.setFromEuler(new THREE.Euler(0, rnd() * 6.28, 0));
+        m4.compose(v.set(wx(t[0]), o.base + h * 0.7 + r * 0.6, wz(t[1])), q, sc.set(r * 0.85, (h * 0.7 + r * 0.6) * 1.05, r * 0.85)); core.setMatrixAt(i, m4); // reaches the ground: reads as trunk + shade from afar
+        core.setColorAt(i, c.setHSL(hue + 0.02, 0.45, 0.055));
+        m4.compose(v.set(wx(t[0]), o.base + h + r * 0.85, wz(t[1])), q, sc.set(r, r * 0.92, r)); leaf.setMatrixAt(i, m4);
+        leaf.setColorAt(i, c.setHSL(hue, 0.35 + rnd() * 0.25, 0.5).multiplyScalar(0.75 + rnd() * 0.6));
+      });
+      put(core); put(leaf);
+    }
+    if (tt.H.length) {
+      var walls = new THREE.InstancedMesh(wallG, wallM, tt.H.length), rf = new THREE.InstancedMesh(roofG, roofM, tt.H.length);
+      tt.H.forEach(function (h, i) {
+        var w = h[2] * S, d = h[3] * S, ht = h[4] * 10.5, yaw = (h[5] < 0.5 ? 0 : Math.PI / 2) + (rnd() - 0.5) * 0.12;
+        q.setFromEuler(new THREE.Euler(0, yaw, 0));
+        m4.compose(v.set(wx(h[0]), o.base, wz(h[1])), q, sc.set(w, ht, d)); walls.setMatrixAt(i, m4);
+        walls.setColorAt(i, c.set(cols[(rnd() * cols.length) | 0]));
+        m4.compose(v.set(wx(h[0]), o.base + ht, wz(h[1])), q, sc.set(w * 1.12, 6 + rnd() * 6, d * 1.12)); rf.setMatrixAt(i, m4);
+        rf.setColorAt(i, c.set(roofs[(rnd() * roofs.length) | 0]));
+      });
+      put(walls); put(rf);
+    }
+  });
+}
+// The scene color that shows as a given screen color after exposure and ACES tone mapping (inverse of three's curve)
+function sceneColorForScreen(r, g, b) {
+  var c = new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace); // -> linear
+  var Out = new THREE.Matrix3().set(1.60475, -0.53108, -0.07367, -0.10208, 1.10813, -0.00605, -0.00327, -0.07276, 1.07602);
+  var In = new THREE.Matrix3().set(0.59719, 0.35458, 0.04823, 0.07600, 0.90834, 0.01566, 0.02840, 0.13383, 0.83777);
+  var v = new THREE.Vector3(c.r, c.g, c.b).applyMatrix3(Out.clone().invert());
+  var fit = function (x) { x = Math.min(0.985, Math.max(0, x)); var A = 0.983729 * x - 1, B = 0.4329510 * x - 0.0245786, C = 0.238081 * x + 0.000090537; return (-B - Math.sqrt(Math.max(B * B - 4 * A * C, 0))) / (2 * A); };
+  v.set(fit(v.x), fit(v.y), fit(v.z)).applyMatrix3(In.clone().invert()).divideScalar(renderer.toneMappingExposure / 0.6);
+  return new THREE.Color(Math.max(0, v.x), Math.max(0, v.y), Math.max(0, v.z));
+}
+
 // ---------- photo-real textures (drawn in code, so nothing extra to download) ----------
 function speckleTexture(base, tones, n, sizeMax, tileFeet, extra) {
   var t = canvasTex(256, 256, function (x, w, h) {
@@ -188,21 +305,25 @@ var FACADES = {
   siding:   { kind: 'siding', wall: '#f2f0ea', alt: ['#e4e1d9'], bayW: 11, floorH: 10.5, win: 0.36, frame: '#ffffff', shutters: true, grid: true },
   store:    { kind: 'store', wall: '#7a3f2c', alt: ['#6b3727', '#874632'], bayW: 12, floorH: 13 }
 };
+// Photographed wall surfaces (CC0 scans from polyhaven.com, in images/pbr). Brick and plaster walls show the photo
+// wherever the facade drawing below is see-through, at true size (tile = feet one copy covers), with its bumps.
+var PHOTO_WALL = {
+  brick:  { id: 'red_brick_03', tile: 3.6 },
+  store:  { id: 'red_brick_03', tile: 3.6 },
+  stone:  { id: 'beige_wall_001', tile: 6 },
+  stucco: { id: 'beige_wall_001', tile: 6 }
+};
 function facadeTexture(f) { // one tile = 2 bays x 2 floors, so neighbouring windows differ
-  var T = 256, C = 128;
-  var t = canvasTex(T, T, function (x) {
+  var T = 256, C = 128, photo = !!(PHOTO_WALL[f.kind] && photoCache[PHOTO_WALL[f.kind].id]);
+  var t = canvasTex(T * 2, T * 2, function (x) { // drawn at double resolution
+    x.scale(2, 2);
     var rnd = mulberry32(f.bayW * 131 + f.floorH * 7 + f.wall.length + f.alt.length * 17);
-    x.fillStyle = f.wall; x.fillRect(0, 0, T, T);
-    if (f.kind === 'brick' || f.kind === 'store') {                     // running-bond brick with mortar joints
-      x.fillStyle = 'rgba(205,196,182,.55)'; x.fillRect(0, 0, T, T);
-      for (var r = 0; r < T; r += 4) for (var c0 = (r / 4 % 2) * 5 - 5; c0 < T; c0 += 10) {
-        x.fillStyle = f.alt[Math.floor(rnd() * f.alt.length)]; x.fillRect(c0, r, 9, 3);
-        if (rnd() < 0.05) { x.fillStyle = 'rgba(30,20,15,.25)'; x.fillRect(c0, r, 9, 3); }
-      }
-    } else if (f.kind === 'siding') {                                     // painted clapboards with shadow lines
+    if (photo) x.clearRect(0, 0, T, T);  // the wall itself comes from the photo
+    else { x.fillStyle = f.wall; x.fillRect(0, 0, T, T); }
+    if (f.kind === 'siding') {                                            // painted clapboards with shadow lines
       for (var sy = 0; sy < T; sy += 7) { x.fillStyle = f.alt[0]; x.fillRect(0, sy, T, 1); x.fillStyle = 'rgba(0,0,0,.16)'; x.fillRect(0, sy + 6, T, 1); }
       for (var cb = 0; cb < T; cb += C) { x.fillStyle = '#ffffff'; x.fillRect(cb, 0, 3, T); }
-    } else {
+    } else if (!photo) {
       for (var n = 0; n < 2500; n++) { x.fillStyle = f.alt[Math.floor(rnd() * f.alt.length)]; x.fillRect(rnd() * T, rnd() * T, 2, 2); }
     }
     if (f.kind === 'stone') { x.fillStyle = 'rgba(120,105,80,.22)'; for (var sl = 10; sl < T; sl += 21) x.fillRect(0, sl, T, 1.5); } // rusticated stone courses
@@ -247,6 +368,47 @@ function facadeTexture(f) { // one tile = 2 bays x 2 floors, so neighbouring win
   });
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
+}
+var photoCache = {}, PHOTO_IDS = ['red_brick_03', 'beige_wall_001', 'roof_slates_02'];
+function preloadPhotos() { // loaded before the marina is built; each gets its average color, used to tint it
+  return Promise.all(PHOTO_IDS.map(function (id) {
+    return Promise.all([texLoader.loadAsync('images/pbr/' + id + '_diff.jpg'), texLoader.loadAsync('images/pbr/' + id + '_nor.jpg')]).then(function (ts) {
+      var p = photoCache[id] = { diff: ts[0], nor: ts[1], avg: new THREE.Color(0.5, 0.5, 0.5) };
+      p.diff.colorSpace = THREE.SRGBColorSpace;
+      [p.diff, p.nor].forEach(function (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = maxAniso; });
+      try {
+        var c = document.createElement('canvas'); c.width = c.height = 16; var x = c.getContext('2d'); x.drawImage(p.diff.image, 0, 0, 16, 16);
+        var d = x.getImageData(0, 0, 16, 16).data, r = 0, g = 0, b = 0;
+        for (var i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+        p.avg.setRGB(r / 256 / 255, g / 256 / 255, b / 256 / 255, THREE.SRGBColorSpace);
+      } catch (e) {}
+    }).catch(function () {}); // a missing photo just falls back to the drawn walls
+  }));
+}
+function photoMaps(id) { return photoCache[id] || null; }
+function facadeMaterial(f) {
+  var mat = new THREE.MeshStandardMaterial({ map: facadeTexture(f), roughness: 0.88, vertexColors: true });
+  var ph = PHOTO_WALL[f.kind], p = ph && photoMaps(ph.id);
+  if (!p) return mat;
+  var rx = 2 * f.bayW / ph.tile, ry = 2 * f.floorH / ph.tile;
+  // the facade's UVs count window bays and floors, so the photo repeats to stay true to size on every style
+  var nor = p.nor.clone(); nor.repeat.set(rx, ry); nor.needsUpdate = true;
+  mat.normalMap = nor; mat.normalScale.set(1.1, 1.1);
+  var want = new THREE.Color(f.wall), tint = new THREE.Color(want.r / Math.max(0.02, p.avg.r), want.g / Math.max(0.02, p.avg.g), want.b / Math.max(0.02, p.avg.b));
+  mat.onBeforeCompile = function (sh) {
+    sh.uniforms.photoMap = { value: p.diff }; sh.uniforms.photoRep = { value: new THREE.Vector2(rx, ry) }; sh.uniforms.photoTint = { value: tint };
+    sh.fragmentShader = 'uniform sampler2D photoMap; uniform vec2 photoRep; uniform vec3 photoTint;\n' + sh.fragmentShader
+      .replace('#include <map_fragment>', [
+        'float facadeA = 1.0;',
+        '#ifdef USE_MAP',
+        '  vec4 fc = texture2D( map, vMapUv ); facadeA = fc.a;',
+        '  vec3 wallPhoto = texture2D( photoMap, vMapUv * photoRep ).rgb * photoTint;',
+        '  diffuseColor.rgb *= mix( wallPhoto, fc.rgb, fc.a );',
+        '#endif'].join('\n'))
+      .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * ( 1.0 - facadeA );') // windows and trim stay flat
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 0.35, facadeA * 0.6 );');
+  };
+  return mat;
 }
 function condoBalcony(x, ox, oy, C, rnd) { // a cream stone bay with a sliding door and a glass-and-aluminum balcony
   x.fillStyle = '#e4d9c1'; x.fillRect(ox, oy, C, C);
@@ -363,20 +525,25 @@ function hipRoof(poly, base, rise, k) { // sloped roof: the outline shrunk towar
 var renderer, scene, camera, water, sun, sunDir = new THREE.Vector3();
 var walk = [], blocked = [], gangways = [], slips = [], slipByKey = {}, labels = [], marker;
 var shore = [], land = [];
-var player = { x: 0, y: 0, h: LAND_H, yaw: Math.PI, pitch: -0.05, fly: false, flyT: 0 };
+var player = { x: 0, y: 0, h: LAND_H, yaw: Math.PI, pitch: -0.05, fly: false, vel: new THREE.Vector3(), lift: null, speedMul: 1, landing: false };
+var maxAniso = 8, buildings = [], farShore = null; // buildings: { poly, bb, top } so flying can't pass through walls
 
 function setup() {
   renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: !lowPower, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, lowPower ? 1.5 : 2));
+  ar.base = Math.min(devicePixelRatio || 1, lowPower ? 1.5 : 2);
+  renderer.setPixelRatio(ar.base);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.6;
   renderer.shadowMap.enabled = !lowPower;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy() || 8);
 
   scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0xb9cfdc, 1200, 5200);
-  camera = new THREE.PerspectiveCamera(68, 1, 0.3, 9000);
+  // haze the color of the photo sky's horizon (123,141,179 on screen), so distant land melts into the sky
+  scene.fog = new THREE.Fog(sceneColorForScreen(123, 141, 179), 1200, 5200); // pushed out as you climb (see update)
+  camera = new THREE.PerspectiveCamera(68, 1, 0.3, 26000);
   camera.rotation.order = 'YXZ';
+  camera.layers.enable(1); // layer 1: distant scenery, left out of the water reflection and shadows
 
   // The sky is a real photographed sky (images/sky-dome.jpg, the top of a CC0 panorama from polyhaven.com),
   // and the matching HDR (images/sky-env-1k.hdr) lights and reflects in everything. The sun is placed where it is in the photo.
@@ -418,16 +585,16 @@ function setup() {
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.4;
   scene.add(sun, sun.target);
 
-  water = new Water(new THREE.PlaneGeometry(12000, 12000), {
+  water = new Water(new THREE.PlaneGeometry(70000, 70000), {
     textureWidth: lowPower ? 512 : 1024, textureHeight: lowPower ? 512 : 1024,
-    waterNormals: waterNormals(), sunDirection: sunDir.clone(), sunColor: 0x9a917f,
-    waterColor: 0x15140f, distortionScale: 0.9, fog: true // the Trent's dark, tea-colored water, as in the photos
+    waterNormals: waterNormals(), sunDirection: sunDir.clone(), sunColor: 0xfff0d8,
+    waterColor: sceneColorForScreen(30, 62, 98), distortionScale: 0.9, fog: true // deep navy from above and a sky mirror at low angles, as in the aerial photos
   });
   water.material.uniforms.size.value = 3.5;
   // Real river water is dark and only mirror-like at low angles: lower the base reflectance and the milky haze
   water.material.fragmentShader = water.material.fragmentShader
-    .replace('float rf0 = 0.3;', 'float rf0 = 0.035;')
-    .replace('sunColor * diffuseLight * 0.3 + scatter', 'sunColor * diffuseLight * 0.06 + scatter')
+    .replace('float rf0 = 0.3;', 'float rf0 = 0.05;')
+    .replace('sunColor * diffuseLight * 0.3 + scatter', 'sunColor * diffuseLight * 0.03 + scatter')
     .replace('vec3( 0.1 ) + reflectionSample * 0.9 + reflectionSample * specularLight', 'reflectionSample * vec3( 0.5, 0.64, 0.84 ) + reflectionSample * specularLight');
   water.rotation.x = -Math.PI / 2;
   scene.add(water);
@@ -441,12 +608,30 @@ function setup() {
     var gRender = gtao.render;
     gtao.render = function () { // keep the water (and its mirror render) and the sky dome out of the AO depth pass
       var sv = skyDome && skyDome.visible;
-      water.visible = false; if (sv) skyDome.visible = false;
+      water.visible = false; if (sv) skyDome.visible = false; camera.layers.disable(1); // (distant scenery needs no AO)
       gRender.apply(gtao, arguments);
-      water.visible = true; if (sv) skyDome.visible = true;
+      water.visible = true; if (sv) skyDome.visible = true; camera.layers.enable(1);
     };
     composer.addPass(gtao);
+    // bloom: only the brightest highlights (sun glitter on the water, chrome, the dock lights) softly glow
+    bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.5, 1.05);
+    composer.addPass(bloom);
     composer.addPass(new OutputPass());
+    // a light photographic finish: a touch of contrast and warmth and a soft vignette
+    composer.addPass(new ShaderPass({
+      uniforms: { tDiffuse: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: [
+        'uniform sampler2D tDiffuse; varying vec2 vUv;',
+        'void main() {',
+        '  vec3 c = texture2D(tDiffuse, vUv).rgb;',
+        '  c = mix(c, c * c * (3.0 - 2.0 * c), 0.18);',                 // gentle S-curve
+        '  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));',
+        '  c = mix(vec3(l), c, 1.07) * vec3(1.015, 1.0, 0.985);',        // a bit more color, a hint of warmth
+        '  vec2 d = vUv - 0.5; c *= 1.0 - dot(d, d) * 0.42;',            // vignette
+        '  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);',
+        '}'].join('\n')
+    }));
   }
 }
 
@@ -459,7 +644,7 @@ var SKY = {
   sunIntensity: 2.6,
   envIntensity: 0.9
 };
-var skyDome, composer;
+var skyDome, composer, bloom;
 // The photo is shown exactly as shot. Because the renderer tone-maps everything (ACES), the dome's shader runs the
 // tone curve backwards first, so after tone mapping the pixels land back on the photo's own colors; that also gives
 // the water reflection real sky brightness to work with.
@@ -506,14 +691,33 @@ function build(svgText) {
   var woodMat = pbrMaterial('wood_planks_grey', 4.92, { rot: Math.PI / 2, normal: 1.4, color: new THREE.Color(1.3, 1.27, 1.22) });
   var vcMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
   var boatMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.05 });
-  var woodParts = [], partsVC = [], boatParts = [], grassParts = [], pavedParts = [], roadParts = [], wallParts = {};
+  // glossy gelcoat hulls: dark antifouling below the waterline and a boot stripe just above it, painted by height
+  var hullMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, color: 0xe2e2e0, roughness: 0.32, clearcoat: 0.55, clearcoatRoughness: 0.14 });
+  hullMat.onBeforeCompile = function (sh) {
+    sh.vertexShader = 'varying float vHullY;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvHullY = ( modelMatrix * vec4( transformed, 1.0 ) ).y;');
+    sh.fragmentShader = 'varying float vHullY;\n' + sh.fragmentShader.replace('#include <color_fragment>', [
+      '#include <color_fragment>',
+      'float hl = dot( diffuseColor.rgb, vec3( 0.3, 0.59, 0.11 ) ), aa = fwidth( vHullY ) + 0.01;',
+      'vec3 stripe = hl < 0.25 ? vec3( 0.8 ) : vec3( 0.012, 0.035, 0.1 );',
+      'diffuseColor.rgb = mix( stripe, diffuseColor.rgb, smoothstep( 0.42 - aa, 0.42 + aa, vHullY ) );',
+      'diffuseColor.rgb = mix( vec3( 0.02, 0.025, 0.035 ), diffuseColor.rgb, smoothstep( 0.08 - aa, 0.08 + aa, vHullY ) );'].join('\n'));
+  };
+  var glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.06, metalness: 0, envMapIntensity: 0.55 }); // dark tinted windows with a glint of sky
+  var woodParts = [], partsVC = [], boatParts = [], hullParts = [], glassParts = [], grassParts = [], pavedParts = [], roadParts = [], wallParts = {};
   var grassMat = pbrMaterial('leafy_grass', 6.56, { color: 0xa8c47e });     // lawn (tinted greener: the scan is late-summer brown)
   var pavedMat = pbrMaterial('brushed_concrete', 8.2, { color: new THREE.Color(1.4, 1.38, 1.34) }); // riverwalk
   var roadMat = pbrMaterial('asphalt_02', 9.84);
   var bulkMat = new THREE.MeshStandardMaterial({ roughness: 0.9, color: 0x8d877c });
-  var wallMats = {}; Object.keys(FACADES).forEach(function (k) { wallMats[k] = new THREE.MeshStandardMaterial({ map: facadeTexture(FACADES[k]), roughness: 0.85, vertexColors: true }); wallParts[k] = []; });
+  var wallMats = {}; Object.keys(FACADES).forEach(function (k) { wallMats[k] = facadeMaterial(FACADES[k]); wallParts[k] = []; });
   var flatRoofMat = new THREE.MeshStandardMaterial({ map: roofTexture('flat'), vertexColors: true, roughness: 0.95 });
-  var shingleMat = new THREE.MeshStandardMaterial({ map: roofTexture('shingle'), vertexColors: true, roughness: 0.9 });
+  // sloped roofs: photographed weathered shingles (CC0, polyhaven.com), brightened to neutral so each roof's own color tints it
+  var shP = photoMaps('roof_slates_02'), shingleMat;
+  if (shP) {
+    var shD = shP.diff.clone(), shN = shP.nor.clone();
+    [shD, shN].forEach(function (t) { t.repeat.set(1 / 9, 1 / 9); t.needsUpdate = true; });
+    shingleMat = new THREE.MeshStandardMaterial({ map: shD, normalMap: shN, vertexColors: true, roughness: 0.92 });
+    shingleMat.color.setRGB(0.6 / Math.max(0.05, shP.avg.r), 0.6 / Math.max(0.05, shP.avg.g), 0.6 / Math.max(0.05, shP.avg.b));
+  } else shingleMat = new THREE.MeshStandardMaterial({ map: roofTexture('shingle'), vertexColors: true, roughness: 0.9 });
   var flatRoofParts = [], shingleParts = [], tintRnd = mulberry32(21);
   function tint() { var l = 0.82 + tintRnd() * 0.18, w = tintRnd() * 0.06; return new THREE.Color(l, l - w * 0.5, l - w).getHexString(); }
   var m4 = new THREE.Matrix4(), qn = new THREE.Quaternion(), v3 = new THREE.Vector3();
@@ -548,13 +752,15 @@ function build(svgText) {
     }
     if (opts.block !== false) blocked.push(poly);
     allB.push(poly);
+    buildings.push({ poly: poly, bb: bbox(poly), top: top + (opts.hip || 2.2) });
     return top;
   }
 
   // Shoreline and land (stretched beyond the map edges so the world doesn't end in a cliff)
   shore = pts(q('polyline')[0].getAttribute('points'));
-  var ext = [[-2600, shore[0][1] - 40]].concat(shore, [[4600, shore[shore.length - 1][1] - 30]]);
-  land = ext.concat([[4600, -2600], [-2600, -2600]]);
+  // (land runs far past the map in every direction, so from the air the world fades into haze instead of ending)
+  var ext = [[-30000, shore[0][1] - 40], [-2600, shore[0][1] - 40]].concat(shore, [[4600, shore[shore.length - 1][1] - 30], [32000, shore[shore.length - 1][1] - 30]]);
+  land = ext.concat([[32000, -30000], [-30000, -30000]]);
   var landG = extrude(land, -3, LAND_H);
   var landMesh = new THREE.Mesh(landG, [grassMat, bulkMat]); landMesh.receiveShadow = true; scene.add(landMesh);
   // The concrete seawall, textured from a photo of the marina's own bulkhead (images/photo-tex/seawall.jpg: three
@@ -686,6 +892,7 @@ function build(svgText) {
     var belfry = new THREE.BoxGeometry(bs * S * 0.8, 14, bs * S * 0.8); belfry.translate(wx(c[0]), t0 + c[2] + 7, wz(c[1])); partsVC.push(paint(belfry, '#f4f1ea'));
     var spire = new THREE.ConeGeometry(bs * S * 0.5, 46, 8); spire.translate(wx(c[0]), t0 + c[2] + 14 + 23, wz(c[1])); partsVC.push(paint(spire, i % 2 ? '#f4f1ea' : '#4a4d52'));
     var nave = [[c[0] - 30, c[1] + bs / 2], [c[0] + 30, c[1] + bs / 2], [c[0] + 30, c[1] + 120], [c[0] - 30, c[1] + 120]];
+    buildings.push({ poly: poly, bb: bbox(poly), top: t0 + c[2] + 60 }, { poly: nave, bb: bbox(nave), top: t0 + 50 });
     wallParts[i % 2 ? 'white' : 'brick'].push(paint(walls(nave, t0, t0 + 34, 12, 34 / 2), '#ffffff'));
     var hr = hipRoof(nave, t0 + 34, 16, 0.25); shingleParts.push(paint(hr[0], '#6b6f74'), paint(hr[1], '#6b6f74'));
   });
@@ -714,22 +921,27 @@ function build(svgText) {
   q('circle').forEach(function (c) { if (c.getAttribute('fill') === '#5f8f4e') treeSpots.push({ x: +c.getAttribute('cx'), y: +c.getAttribute('cy'), r: +c.getAttribute('r') * 1.1 }); });
   var lamps = treeSpots.filter(function (t) { return t.lamp; });
   var trees = treeSpots.filter(function (t) { return !t.lamp && !blocked.concat(allB).some(function (bp) { var b2 = bbox(bp); if (t.x < b2[0] - 30 || t.x > b2[2] + 30 || t.y < b2[1] - 30 || t.y > b2[3] + 30) return false; return polyDist(t.x, t.y, bp) < t.r * 0.6; }); });
-  var trunkG = new THREE.CylinderGeometry(0.6, 0.9, 1, 7), crownG = new THREE.IcosahedronGeometry(1, 2);
-  var trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshStandardMaterial({ color: 0x5d4632, roughness: 1 }), trees.length);
-  var crowns = new THREE.InstancedMesh(crownG, new THREE.MeshStandardMaterial({ roughness: 0.95 }), trees.length * 2);
+  // Leafy trees: a dark inner canopy wrapped in hundreds of see-through leaf-cluster cards, so the crowns have ragged,
+  // sun-dappled edges and leaves you can see up close; each tree gets its own size, lean, spin and shade of green.
+  var trunkG = new THREE.CylinderGeometry(0.45, 0.9, 1, 8); trunkG.translate(0, 0.5, 0);
+  var crownG = new THREE.IcosahedronGeometry(1, 1), leafG = leafCrown(lowPower ? 60 : 110, 1);
+  var leafMat = new THREE.MeshStandardMaterial({ map: leafTexture(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.8 });
+  var trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshStandardMaterial({ color: 0x4f3d2e, roughness: 1 }), trees.length);
+  var crowns = new THREE.InstancedMesh(crownG, new THREE.MeshStandardMaterial({ roughness: 1 }), trees.length);
+  var leaves = new THREE.InstancedMesh(leafG, leafMat, trees.length);
   var tc = new THREE.Color(), trr = mulberry32(17);
   trees.forEach(function (t, i) {
-    var x = wx(t.x), z = wz(t.y), r = t.r * S * 1.2;
-    m4.compose(v3.set(x, LAND_H + r * 0.9, z), qn.identity(), new THREE.Vector3(1, r * 1.8, 1)); trunks.setMatrixAt(i, m4);
-    for (var k = 0; k < 2; k++) {
-      var ox = (trr() - 0.5) * r * 0.8, oz = (trr() - 0.5) * r * 0.8, s = r * (k ? 0.75 : 1);
-      m4.compose(v3.set(x + ox, LAND_H + r * (2 + k * 0.5), z + oz), qn.setFromEuler(new THREE.Euler(trr(), trr() * 6, 0)), new THREE.Vector3(s, s * 0.85, s));
-      crowns.setMatrixAt(i * 2 + k, m4);
-      crowns.setColorAt(i * 2 + k, tc.setHSL(0.26 + trr() * 0.06, 0.45 + trr() * 0.15, 0.08 + trr() * 0.06));
-    }
+    var x = wx(t.x), z = wz(t.y), r = t.r * S * 1.2, h = r * (0.75 + trr() * 0.5), sq = 0.8 + trr() * 0.25;
+    m4.compose(v3.set(x, LAND_H, z), qn.identity(), new THREE.Vector3(r * 0.13 + 0.4, h * 1.4, r * 0.13 + 0.4)); trunks.setMatrixAt(i, m4);
+    qn.setFromEuler(new THREE.Euler((trr() - 0.5) * 0.15, trr() * 6.28, (trr() - 0.5) * 0.15));
+    m4.compose(v3.set(x, LAND_H + h + r * 0.85, z), qn, new THREE.Vector3(r * 0.86, r * 0.86 * sq, r * 0.86)); crowns.setMatrixAt(i, m4);
+    var hue = 0.22 + trr() * 0.08, lit = 0.62 + trr() * 0.4;
+    crowns.setColorAt(i, tc.setHSL(hue + 0.02, 0.5, 0.06 + trr() * 0.03));
+    m4.compose(v3.set(x, LAND_H + h + r * 0.85, z), qn, new THREE.Vector3(r, r * sq, r)); leaves.setMatrixAt(i, m4);
+    leaves.setColorAt(i, tc.setHSL(hue, 0.35 + trr() * 0.25, 0.5).multiplyScalar(lit * 1.6));
   });
-  trunks.castShadow = crowns.castShadow = true;
-  scene.add(trunks, crowns);
+  trunks.castShadow = crowns.castShadow = leaves.castShadow = true; leaves.receiveShadow = crowns.receiveShadow = true;
+  scene.add(trunks, crowns, leaves);
   // old-fashioned black lamp posts along the riverwalk
   var lpG = new THREE.CylinderGeometry(0.18, 0.3, 11, 6); lpG.translate(0, 5.5, 0);
   var lnG = new THREE.CylinderGeometry(0.75, 0.45, 1.6, 6); lnG.translate(0, 11.6, 0);
@@ -938,23 +1150,36 @@ function build(svgText) {
     var len = Lu * S * (0.72 + rnd() * 0.16), beam = Math.min(Lv * S * 0.72, len * 0.36);
     var sail = rnd() < ('ABCZ'.indexOf(s.dock) >= 0 ? 0.55 : 0.18);
     occupied.push(s.poly);
-    boatParts.push.apply(boatParts, boat(len, beam, sail, hulls[Math.floor(rnd() * hulls.length)], rnd).map(function (g) {
-      g.rotateY(Math.atan2(-uy, ux)); g.translate(wx(s.c[0]), 0, wz(s.c[1])); return g;
-    }));
+    boat(len, beam, sail, hulls[Math.floor(rnd() * hulls.length)], rnd).forEach(function (g) {
+      g.rotateY(Math.atan2(-uy, ux)); g.translate(wx(s.c[0]), 0, wz(s.c[1]));
+      (g.userData.hull ? hullParts : g.userData.glass ? glassParts : boatParts).push(g);
+    });
   });
 
-  // Far shore across the Trent
-  var farPoly = [[-3000, 2250], [5200, 2050], [5200, 4200], [-3000, 4200]];
-  partsVC.push(paintBy(extrude(farPoly, -3, 4), '#5f7f4a', '#6d6152'));
-  var farTrees = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x3f6237, flatShading: true, roughness: 1 }), 220);
-  var fr = mulberry32(11);
-  for (var ft = 0; ft < 220; ft++) {
-    var fx = -3000 + ft / 220 * 8200 + fr() * 30, fy = 2250 - (fx + 3000) / 8200 * 200 + 20 + fr() * 120, rr = 14 + fr() * 20;
-    m4.compose(v3.set(wx(fx), 4 + rr * 0.8, wz(fy)), qn.identity(), new THREE.Vector3(rr, rr * 1.3, rr)); farTrees.setMatrixAt(ft, m4);
-  }
-  scene.add(farTrees);
+  // Far shore across the Trent, grassy, with woods and scattered houses
+  var farPoly = [[-30000, 2500], [-3000, 2250], [5200, 2050], [32000, 1800], [32000, 32000], [-30000, 32000]];
+  var farMesh = new THREE.Mesh(extrude(farPoly, -3, 4), [grassMat, bulkMat]); farMesh.receiveShadow = true; scene.add(farMesh); farShore = farPoly;
+  var farY = function (x) { for (var i = 0; i < 3; i++) { var a = farPoly[i], b = farPoly[i + 1]; if (x <= b[0]) return a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]); } return farPoly[3][1]; };
+  var railLine = function (x, y) { return Math.abs(x - (97.5 + (382.5 - 97.5) / 1410 * (y - 90))) < 60; };
+  var bridgeLine = function (x, y) { var t = (y - 240) / 1880; return t > -0.2 && t < 1.6 && Math.abs(x - (2330 + t * 720)) < 90; };
+  countryside(leafMat, {
+    x0: -7000, x1: 9000, y0: 2000, y1: 7500, base: 4, seed: 31, houses: 0.16,
+    ok: function (x, y) { return y > farY(x) + 25 && !railLine(x, y) && !bridgeLine(x, y); },
+    dense: function (x, y) { return y < farY(x) + 450 ? 1 : 0.55; }       // woods thickest along the riverbank
+  });
+  // and the rest of New Bern spreading out beyond downtown: neighborhoods under a tree canopy, fading into the haze
+  countryside(leafMat, {
+    x0: -7000, x1: 9000, y0: -7000, y1: 120, base: LAND_H, seed: 47, houses: 0.4,
+    ok: function (x, y) {
+      if (x > -560 && x < 2760 && y > -1560) return false;              // downtown (built above)
+      if (x > -560 && x < 3100 && y > -200) return false;
+      if (railLine(x, y) || !inPoly(x, y, land)) return false;
+      var ys = shoreY(x); if (ys === null) ys = x < shore[0][0] ? shore[0][1] : shore[shore.length - 1][1]; return y < ys - 60;
+    },
+    dense: function () { return 0.75; }
+  });
 
-  scene.add(merged(woodParts, woodMat), merged(partsVC, vcMat), merged(boatParts, boatMat));
+  scene.add(merged(woodParts, woodMat), merged(partsVC, vcMat), merged(boatParts, boatMat), merged(hullParts, hullMat), merged(glassParts, glassMat));
   [[grassParts, grassMat], [pavedParts, pavedMat], [roadParts, roadMat], [flatRoofParts, flatRoofMat], [shingleParts, shingleMat]].forEach(function (p) { if (p[0].length) { var mm = merged(p[0], p[1]); mm.castShadow = false; scene.add(mm); } });
   Object.keys(wallParts).forEach(function (k) { if (wallParts[k].length) scene.add(merged(wallParts[k], wallMats[k])); });
 
@@ -967,62 +1192,113 @@ function build(svgText) {
   marker.visible = false; scene.add(marker);
 }
 
+// A boat, built in its own frame (bow toward +x, waterline at y = 0). Parts flagged userData.hull use the glossy
+// gelcoat material that paints the bottom and the boot stripe by height above the water.
 function boat(len, beam, sail, hullHex, rnd) {
-  var out = [], fb = Math.max(2, len * 0.09), half = beam / 2;
-  var sh = new THREE.Shape();
-  sh.moveTo(-len / 2, -half * 0.86);
-  sh.quadraticCurveTo(-len / 2 - 0.4, 0, -len / 2, half * 0.86);
-  sh.lineTo(len * 0.05, half);
-  sh.quadraticCurveTo(len * 0.38, half * 0.9, len / 2, 0);
-  sh.quadraticCurveTo(len * 0.38, -half * 0.9, len * 0.05, -half);
-  sh.closePath();
-  var hull = new THREE.ExtrudeGeometry(sh, { depth: fb, bevelEnabled: false, curveSegments: 8 });
-  hull.rotateX(-Math.PI / 2); hull.translate(0, -0.7, 0);
-  out.push(paintBy(hull, '#d9cbb0', hullHex));
-  // waterline boot stripe
-  var boot = new THREE.ExtrudeGeometry(sh, { depth: 0.35, bevelEnabled: false, curveSegments: 8 });
-  boot.rotateX(-Math.PI / 2); boot.scale(1.01, 1, 1.01); boot.translate(0, -0.55, 0);
-  out.push(paint(boot, hullHex === '#ffffff' || hullHex === '#f4f1ea' || hullHex === '#e9e4d4' ? '#1d3557' : '#f4f1ea'));
-  var deckY = fb - 0.7;
-  // stainless rub rail along the deck edge
-  var rub = new THREE.ExtrudeGeometry(sh, { depth: 0.22, bevelEnabled: false, curveSegments: 8 });
-  rub.rotateX(-Math.PI / 2); rub.scale(1.015, 1, 1.03); rub.translate(0, deckY - 0.3, 0); out.push(paint(rub, '#b9bec4'));
-  // a cabin with a raked windshield: side profile extruded across the boat
+  var out = [], half = beam / 2, fb = Math.max(2.2, len * 0.085) * (sail ? 0.85 : 1), deckY = fb - 0.4;
+  var kd = sail ? 1.6 : 1.1, NS = 16, NC = 7;
+  var hb = function (t) { return t < 0.55 ? half * (0.8 + 0.2 * Math.sin(t / 0.55 * Math.PI / 2)) : half * Math.pow(Math.max(0, Math.cos((t - 0.55) / 0.45 * Math.PI / 2)), 0.72); };
+  var sheer = function (t) { return deckY + fb * (sail ? 0.18 : 0.34) * Math.pow(t, 2.2) - (sail ? 0.12 * Math.sin(t * Math.PI) : 0); };
+  var keel = function (t) {
+    var y = -kd * (t < 0.2 ? 0.7 + 1.5 * t : 1);
+    if (t > 0.72) { var k = Math.pow((t - 0.72) / 0.28, 1.6); y = y + (sheer(1) - fb * 0.45 - y) * k; } // raked stem
+    return y;
+  };
+  var sec = function (u) { // (across, up) fractions from the keel (u = 0) to the deck edge (u = 1)
+    if (sail) return [Math.pow(Math.sin(u * Math.PI / 2), 0.8), 1 - Math.cos(u * Math.PI / 2)];
+    return u < 0.4 ? [u / 0.4 * 0.9, u / 0.4 * 0.2] : [0.9 + 0.1 * (u - 0.4) / 0.6, 0.2 + 0.8 * (u - 0.4) / 0.6]; // hard chine, flared topsides
+  };
+  var P = [], M = NC * 2 - 1;
+  for (var i = 0; i <= NS; i++) {
+    var t = i / NS, x = -len / 2 + t * len, b = hb(t), sh = sheer(t), yk = keel(t), row = [];
+    for (var k = 0; k < M; k++) {
+      var u = Math.abs(k - (NC - 1)) / (NC - 1), sd = k < NC - 1 ? -1 : 1, s = sec(u);
+      row.push([x, yk + (sh - yk) * s[1], sd * b * s[0]]);
+    }
+    P.push(row);
+  }
+  var pos = [], idx = [];
+  P.forEach(function (row) { row.forEach(function (p) { pos.push(p[0], p[1], p[2]); }); });
+  for (var i2 = 0; i2 < NS; i2++) for (var k2 = 0; k2 < M - 1; k2++) {
+    var a = i2 * M + k2, b2 = (i2 + 1) * M + k2, c = (i2 + 1) * M + k2 + 1, d = i2 * M + k2 + 1;
+    idx.push(a, b2, c, a, c, d);
+  }
+  var hull = new THREE.BufferGeometry();
+  hull.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); hull.setIndex(idx); hull.computeVertexNormals();
+  var hg = paint(hull, hullHex); hg.userData.hull = true; out.push(hg);
+  // flat transom across the stern
+  var tp = [], c0 = [P[0][0][0], (P[0][0][1] + P[0][NC - 1][1]) / 2, 0];
+  for (var k3 = 0; k3 < M; k3++) { var p1 = P[0][k3], p2 = P[0][(k3 + 1) % M]; tp.push(c0[0], c0[1], c0[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2]); }
+  var tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3)); tg.computeVertexNormals();
+  tg = paint(tg, hullHex); tg.userData.hull = true; out.push(tg);
+  // deck (non-skid off-white), with a stainless toe rail along the sheer
+  var dp = [];
+  for (var i3 = 0; i3 < NS; i3++) {
+    var L0 = P[i3][0], R0 = P[i3][M - 1], L1 = P[i3 + 1][0], R1 = P[i3 + 1][M - 1];
+    dp.push(L0[0], L0[1], L0[2], R0[0], R0[1], R0[2], R1[0], R1[1], R1[2], L0[0], L0[1], L0[2], R1[0], R1[1], R1[2], L1[0], L1[1], L1[2]);
+  }
+  var dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.Float32BufferAttribute(dp, 3)); dg.computeVertexNormals();
+  out.push(paint(dg, sail && rnd() < 0.5 ? '#c9b48e' : '#ebe7dc'));
+  function line(a, b, r, col) { // a thin rod between two points (rails, rigging, stays)
+    var dv = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), L = dv.length(); if (L < 0.01) return;
+    var g = new THREE.CylinderGeometry(r, r, L, 5);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dv.normalize()));
+    g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); out.push(paint(g, col));
+  }
+  var edge = function (t, sd, inset) { var b3 = hb(t) * (1 - (inset || 0)); return [-len / 2 + t * len, sheer(t), sd * b3]; };
+  for (var i4 = 0; i4 < NS; i4++) [-1, 1].forEach(function (sd) { line(edge(i4 / NS, sd), edge((i4 + 1) / NS, sd), 0.07, '#cfd3d6'); });
+  // bow rail / lifelines on stanchions
+  var railFrom = sail ? 0.08 : 0.5, rh = sail ? 2.2 : 2.0, steps = Math.max(3, Math.round(len * (0.97 - railFrom) / 3.5));
+  [-1, 1].forEach(function (sd) {
+    var prev = null;
+    for (var s = 0; s <= steps; s++) {
+      var tt = railFrom + (0.96 - railFrom) * s / steps, e = edge(tt, sd, 0.06), top = [e[0], e[1] + rh, e[2]];
+      line(e, top, 0.045, '#d7dadd');
+      if (prev) line(prev, top, 0.04, '#d7dadd');
+      prev = top;
+    }
+    var bowTip = edge(0.995, 0, 0); line(prev, [bowTip[0] - 0.2, bowTip[1] + rh, 0], 0.04, '#d7dadd');
+  });
+  // a cabin with a raked windshield: side profile extruded across the boat, then dark glass
   function cabin(x0, length, height, width, y0, rake, body, glass) {
     var p = new THREE.Shape();
     p.moveTo(x0 - length / 2, 0); p.lineTo(x0 - length / 2, height); p.lineTo(x0 + length / 2 - rake, height); p.lineTo(x0 + length / 2, 0); p.closePath();
-    var g = new THREE.ExtrudeGeometry(p, { depth: width, bevelEnabled: false }); g.translate(0, y0, -width / 2); out.push(paint(g, body));
+    var g = new THREE.ExtrudeGeometry(p, { depth: width, bevelEnabled: false });
+    g.translate(0, y0, -width / 2); out.push(paint(g, body));
     var w = new THREE.Shape(), lo = height * 0.42, hi = height * 0.86;
     w.moveTo(x0 - length / 2 + 0.6, lo); w.lineTo(x0 - length / 2 + 0.6, hi);
-    w.lineTo(x0 + length / 2 - rake * hi / height - 0.05, hi); w.lineTo(x0 + length / 2 - rake * lo / height - 0.05, lo); w.closePath();
-    var wg = new THREE.ExtrudeGeometry(w, { depth: width + 0.08, bevelEnabled: false }); wg.translate(0.04, y0, -(width + 0.08) / 2); out.push(paint(wg, glass));
+    w.lineTo(x0 + length / 2 - rake * hi / height + 0.06, hi); w.lineTo(x0 + length / 2 - rake * lo / height + 0.06, lo); w.closePath();
+    var wg = new THREE.ExtrudeGeometry(w, { depth: width + 0.24, bevelEnabled: false }); wg.translate(0, y0, -(width + 0.24) / 2);
+    var gg = paint(wg, glass); gg.userData.glass = true; out.push(gg);
   }
-  function line(a, b, r, col) { // a thin rod between two points (rigging, stays)
-    var d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), L = d.length(), g = new THREE.CylinderGeometry(r, r, L, 4);
-    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
-    g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); out.push(paint(g, col));
-  }
+  var cy = sheer(0.45) - 0.05;
   if (sail) {
-    cabin(-len * 0.04, len * 0.34, 1.7, beam * 0.56, deckY, 1.2, '#f4f1ea', '#1f2a35');
+    cabin(-len * 0.04, len * 0.34, 1.6, beam * 0.56, cy, 1.2, '#f4f1ea', '#141c24');
+    var dodger = new THREE.CylinderGeometry(beam * 0.3, beam * 0.3, 1.6, 12, 1, true, 0, Math.PI); dodger.rotateZ(Math.PI / 2); dodger.rotateX(Math.PI / 2);
+    dodger.scale(1, 0.75, 1); dodger.translate(-len * 0.23, cy + 1.6, 0); out.push(paint(dodger, rnd() < 0.6 ? '#1d4f7a' : '#6b6f73'));
     var mx = len * 0.08, mh = len * 1.3, mtop = deckY + mh;
-    var mast = new THREE.CylinderGeometry(0.14, 0.2, mh, 6); mast.translate(mx, deckY + mh / 2, 0); out.push(paint(mast, '#d5d8dc'));
+    var mast = new THREE.CylinderGeometry(0.14, 0.22, mh, 8); mast.translate(mx, deckY + mh / 2, 0); out.push(paint(mast, '#d5d8dc'));
+    [0.42, 0.7].forEach(function (f) { var sp = new THREE.BoxGeometry(0.12, 0.1, beam * (0.95 - f * 0.5)); sp.translate(mx, deckY + mh * f, 0); out.push(paint(sp, '#d5d8dc')); }); // spreaders
     var boom = new THREE.CylinderGeometry(0.12, 0.12, len * 0.42, 6); boom.rotateZ(Math.PI / 2); boom.translate(mx - len * 0.21, deckY + 3.4, 0); out.push(paint(boom, '#d5d8dc'));
-    var cover = new THREE.CylinderGeometry(0.5, 0.42, len * 0.4, 8); cover.rotateZ(Math.PI / 2); cover.translate(mx - len * 0.21, deckY + 3.9, 0); out.push(paint(cover, rnd() < 0.6 ? '#1d4f7a' : (rnd() < 0.5 ? '#6b6f73' : '#7a2a2a')));
-    line([mx, mtop, 0], [len * 0.49, deckY + 0.2, 0], 0.07, '#e8e6e0');           // forestay with furled jib
-    line([mx, mtop * 0.92, 0], [len * 0.47, deckY + 0.6, 0], 0.14, rnd() < 0.4 ? '#2a5379' : '#e8e6e0');
-    line([mx, mtop, 0], [-len * 0.5, deckY + 0.3, 0], 0.04, '#9aa0a6');           // backstay
-    [1, -1].forEach(function (sd) { line([mx, mtop * 0.8, 0], [mx - 0.5, deckY, sd * half * 0.95], 0.035, '#9aa0a6'); }); // shrouds
+    var cover = new THREE.CylinderGeometry(0.5, 0.42, len * 0.4, 10); cover.rotateZ(Math.PI / 2); cover.translate(mx - len * 0.21, deckY + 3.9, 0); out.push(paint(cover, rnd() < 0.6 ? '#1d4f7a' : (rnd() < 0.5 ? '#6b6f73' : '#7a2a2a')));
+    line([mx, mtop, 0], [len * 0.49, sheer(1) + 0.2, 0], 0.05, '#e8e6e0');            // forestay with furled jib
+    line([mx, mtop * 0.92, 0], [len * 0.47, sheer(0.97) + 0.6, 0], 0.15, rnd() < 0.4 ? '#2a5379' : '#e8e6e0');
+    line([mx, mtop, 0], [-len * 0.5, sheer(0) + 0.3, 0], 0.035, '#9aa0a6');           // backstay
+    [1, -1].forEach(function (sd) { line([mx, mtop * 0.8, 0], [mx - 0.5, sheer(0.58), sd * half * 0.92], 0.03, '#9aa0a6'); line([mx, mtop * 0.5, 0], [mx + 0.6, sheer(0.58), sd * half * 0.92], 0.03, '#9aa0a6'); }); // shrouds
   } else {
     var ch = 2.4 + len * 0.035, cl = len * (0.38 + rnd() * 0.1);
-    cabin(-len * 0.06, cl, ch, beam * 0.78, deckY, ch * 0.9, '#f7f5ef', '#1c2630');
+    cabin(-len * 0.06, cl, ch, beam * 0.74, cy, ch * 0.9, '#f7f5ef', '#141c24');
     if (len > 32) {
-      cabin(-len * 0.1, cl * 0.6, ch * 0.75, beam * 0.66, deckY + ch, ch * 0.5, '#f7f5ef', '#1c2630');   // flybridge
-      var top = new THREE.BoxGeometry(cl * 0.5, 0.25, beam * 0.7); top.translate(-len * 0.12, deckY + ch * 2.4, 0); out.push(paint(top, rnd() < 0.7 ? '#24384f' : '#e9e6df'));
-      [[-1, 1], [1, 1], [-1, -1], [1, -1]].forEach(function (c) { line([-len * 0.12 + c[0] * cl * 0.22, deckY + ch * 1.75, c[1] * beam * 0.3], [-len * 0.12 + c[0] * cl * 0.22, deckY + ch * 2.4, c[1] * beam * 0.3], 0.05, '#c9ccd0'); });
-      if (len > 45) { var radar = new THREE.CylinderGeometry(0.9, 0.9, 0.4, 12); radar.translate(-len * 0.08, deckY + ch * 2.6, 0); out.push(paint(radar, '#f1f1ee')); }
+      cabin(-len * 0.1, cl * 0.6, ch * 0.75, beam * 0.62, cy + ch, ch * 0.5, '#f7f5ef', '#141c24');   // flybridge
+      var top = new THREE.BoxGeometry(cl * 0.5, 0.25, beam * 0.7); top.translate(-len * 0.12, cy + ch * 2.4, 0); out.push(paint(top, rnd() < 0.7 ? '#24384f' : '#e9e6df'));
+      [[-1, 1], [1, 1], [-1, -1], [1, -1]].forEach(function (c) { line([-len * 0.12 + c[0] * cl * 0.22, cy + ch * 1.75, c[1] * beam * 0.3], [-len * 0.12 + c[0] * cl * 0.22, cy + ch * 2.4, c[1] * beam * 0.3], 0.05, '#c9ccd0'); });
+      if (len > 45) { var radar = new THREE.CylinderGeometry(0.9, 0.9, 0.4, 14); radar.translate(-len * 0.08, cy + ch * 2.6, 0); out.push(paint(radar, '#f1f1ee')); }
     } else {
-      var bim = new THREE.BoxGeometry(cl * 0.45, 0.2, beam * 0.72); bim.translate(-len * 0.24, deckY + ch + 2.6, 0); out.push(paint(bim, '#24384f'));
+      var bim = new THREE.BoxGeometry(cl * 0.45, 0.2, beam * 0.72); bim.translate(-len * 0.24, cy + ch + 2.6, 0); out.push(paint(bim, '#24384f'));
+      [-1, 1].forEach(function (sd) { line([-len * 0.24 + cl * 0.2, cy + ch, sd * beam * 0.34], [-len * 0.24 + cl * 0.2, cy + ch + 2.6, sd * beam * 0.34], 0.04, '#c9ccd0'); line([-len * 0.24 - cl * 0.2, cy, sd * beam * 0.34], [-len * 0.24 - cl * 0.2, cy + ch + 2.6, sd * beam * 0.34], 0.04, '#c9ccd0'); });
     }
+    if (len > 28) { var sw = new THREE.BoxGeometry(2.2, 0.25, beam * 0.8); sw.translate(-len / 2 - 1.0, 0.55, 0); out.push(paint(sw, '#ebe7dc')); } // swim platform
+    else { var ob = new THREE.BoxGeometry(1.4, 3.4, 1.0); ob.translate(-len / 2 - 0.6, 0.9, 0); out.push(paint(ob, rnd() < 0.5 ? '#f2f2f0' : '#2b2b2d')); } // outboard
   }
   return out;
 }
@@ -1067,10 +1343,14 @@ function bindInput() {
   addEventListener('keydown', function (e) {
     if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
     var k = e.key.toLowerCase();
-    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'q', 'e'].indexOf(k) >= 0) {
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'q', 'e', ' ', 'c', 'z', 'pageup', 'pagedown'].indexOf(k) >= 0) {
       if (wrapActive()) e.preventDefault();
       keys[k] = true;
     }
+    if (!wrapActive() || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (k === 'f' && !e.repeat) setFly(!player.fly);
+    else if (k === '+' || k === '=') flySpeed(1.25);
+    else if (k === '-' || k === '_') flySpeed(0.8);
   });
   addEventListener('keyup', function (e) { keys[e.key.toLowerCase()] = false; });
   addEventListener('blur', function () { keys = {}; });
@@ -1098,7 +1378,7 @@ function bindInput() {
       // touch and mouse alike: drag toward where you want to look (right = look right, up = look up)
       var sens = e.pointerType === 'touch' ? 0.006 : 0.0045;
       player.yaw -= (e.clientX - look.x) * sens;
-      player.pitch = Math.max(-1.35, Math.min(1.1, player.pitch - (e.clientY - look.y) * sens));
+      player.pitch = Math.max(player.fly ? -1.56 : -1.35, Math.min(player.fly ? 1.45 : 1.1, player.pitch - (e.clientY - look.y) * sens));
       look.x = e.clientX; look.y = e.clientY;
     }
   });
@@ -1110,20 +1390,27 @@ function bindInput() {
   canvas.addEventListener('pointercancel', end);
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   canvas.tabIndex = 0;
+  // in flight the mouse wheel sets your flying speed (walking, it scrolls the page as usual)
+  canvas.addEventListener('wheel', function (e) {
+    if (!player.fly) return;
+    e.preventDefault(); flySpeed(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+  }, { passive: false });
+  // touch: hold to climb or dive while flying
+  [['dwUp', 1], ['dwDown', -1]].forEach(function (b) {
+    var el = $(b[0]);
+    el.addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); flyUD = b[1]; try { el.setPointerCapture(e.pointerId); } catch (er) {} });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (ev) { el.addEventListener(ev, function () { if (flyUD === b[1]) flyUD = 0; }); });
+  });
 
   $('dwMini').addEventListener('click', function (e) {
     var r = this.getBoundingClientRect(), x = 40 + (e.clientX - r.left) / r.width * 1920, y = 90 + (e.clientY - r.top) / r.height * 1410;
+    if (player.fly) { player.x = x; player.y = y; player.h = Math.max(player.h, groundAt(x, y) + FLY_MIN); player.vel.set(0, 0, 0); marker.visible = false; return; }
     var spot = findStand(x, y);
     if (spot) { player.x = spot[0]; player.y = spot[1]; marker.visible = false; }
-    else flash('That spot is in the water. Tap a dock or the riverwalk.');
+    else flash('That spot is in the water. Tap a dock or the riverwalk, or fly there.');
   });
   $('dwGo').addEventListener('submit', function (e) { e.preventDefault(); goToSlip($('dwSlip').value); $('dwSlip').blur(); });
-  $('dwFly').addEventListener('click', function () {
-    player.fly = !player.fly; this.classList.toggle('on', player.fly);
-    this.innerHTML = player.fly ? '&#9660;<span class="dw-lbl"> Land</span>' : '&#9650;<span class="dw-lbl"> Fly up</span>';
-    if (player.fly) player.pitch = -0.75;
-    else { var spot = findStand(player.x, player.y); if (spot) { player.x = spot[0]; player.y = spot[1]; } player.pitch = -0.05; }
-  });
+  $('dwFly').addEventListener('click', function () { setFly(!player.fly); });
   $('dwFull').addEventListener('click', function () {
     if (document.fullscreenElement) document.exitFullscreen();
     else if (wrap.requestFullscreen) wrap.requestFullscreen().catch(function () {});
@@ -1149,20 +1436,61 @@ function bindInput() {
     if (AU.master) AU.master.gain.setTargetAtTime(AU.on ? 0.9 : 0, AU.ctx.currentTime, 0.05);
     paintSound();
   });
-  $('dwHelp').innerHTML = touchUI
-    ? 'Left thumb: walk &middot; right thumb: look around &middot; tap the mini map to jump'
-    : 'W A S D or arrow keys to walk &middot; drag to look &middot; Shift to jog &middot; click the mini map to jump';
+  paintHelp();
+}
+function paintHelp() {
+  $('dwHelp').innerHTML = player.fly
+    ? (touchUI ? 'Left thumb: fly where you look &middot; right thumb: look &middot; hold &#9650; &#9660; to climb or dive'
+               : 'W A S D: fly where you look &middot; drag to look &middot; Space / E up &middot; C / Q down &middot; Shift: faster &middot; mouse wheel: speed &middot; F: land')
+    : (touchUI ? 'Left thumb: walk &middot; right thumb: look around &middot; tap Fly to take off'
+               : 'W A S D or arrow keys to walk &middot; drag to look &middot; Shift to jog &middot; F or Fly to take off &middot; click the mini map to jump');
+}
+var flyUD = 0; // touch climb (+1) / dive (-1) buttons
+function flySpeed(k) {
+  player.speedMul = Math.max(0.15, Math.min(8, player.speedMul * k));
+  if (player.fly) flash('Flying speed ×' + (Math.round(player.speedMul * 100) / 100), 900);
+}
+function paintFly() {
+  var b = $('dwFly'); b.classList.toggle('on', player.fly);
+  b.innerHTML = player.fly ? '&#9660;<span class="dw-lbl"> Land</span>' : '&#9650;<span class="dw-lbl"> Fly</span>';
+  $('dwUpDown').hidden = !(player.fly && touchUI);
+  paintHelp();
+}
+function setFly(on) {
+  if (player.landing) return;
+  if (on) { // take off: rise smoothly to a good look-around height, then fly freely
+    player.fly = true; player.vel.set(0, 0, 0); player.lift = Math.max(player.h + 45, 70);
+    player.pitch = Math.max(player.pitch - 0.35, -0.6);
+  } else { // land: glide down to the nearest dock or riverwalk spot below you
+    var spot = findStand(player.x, player.y) || findStand(player.x, player.y, 400);
+    if (!spot) { var s = nearestSlip(player.x, player.y, Infinity); spot = s && findStand(s.edge[0], s.edge[1]); }
+    if (!spot) return;
+    var h1 = surface(spot[0], spot[1]) + EYE, dist = Math.hypot((spot[0] - player.x) * S, (spot[1] - player.y) * S, player.h - h1);
+    player.landing = { x0: player.x, y0: player.y, h0: player.h, p0: player.pitch, x1: spot[0], y1: spot[1], h1: h1, t: 0, dur: Math.min(4, 1 + dist / 120) };
+    player.lift = null;
+  }
+  paintFly();
 }
 var lastActive = 0, userTouched = false;
 function wrapActive() { var r = wrap.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && performance.now() - lastActive < 600000; }
 
-function findStand(x, y) { // nearest walkable point to an SVG point
+function findStand(x, y, max) { // nearest walkable point to an SVG point, searching out to max units (default 60)
   if (surface(x, y) !== null) return [x, y];
-  for (var r = 2; r < 60; r += 2) for (var a = 0; a < 16; a++) {
-    var px = x + r * Math.cos(a / 16 * 6.283), py = y + r * Math.sin(a / 16 * 6.283);
+  for (var r = 2; r < (max || 60); r += Math.max(2, r * 0.08)) for (var a = 0, n = r > 60 ? 32 : 16; a < n; a++) {
+    var px = x + r * Math.cos(a / n * 6.283), py = y + r * Math.sin(a / n * 6.283);
     if (surface(px, py) !== null) return [px, py];
   }
   return null;
+}
+function groundAt(x, y) { // height of the solid top under an SVG point: roof, ground, dock or water (0)
+  for (var i = 0; i < buildings.length; i++) {
+    var b = buildings[i], bb = b.bb;
+    if (x >= bb[0] && x <= bb[2] && y >= bb[1] && y <= bb[3] && inPoly(x, y, b.poly)) return b.top;
+  }
+  if (inPoly(x, y, land)) return LAND_H;
+  for (var j = 0; j < walk.length; j++) if (inPoly(x, y, walk[j])) return DOCK_H;
+  if (farShore && inPoly(x, y, farShore)) return 4;
+  return 0;
 }
 function goToSlip(text) {
   var k = String(text || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -1179,7 +1507,7 @@ function goToSlip(text) {
   });
   spot = spot || findStand(s.edge[0], s.edge[1]);
   if (!spot) return false;
-  player.fly = false; $('dwFly').classList.remove('on'); $('dwFly').innerHTML = '&#9650;<span class="dw-lbl"> Fly up</span>';
+  player.fly = false; player.landing = null; player.lift = null; paintFly();
   player.x = spot[0]; player.y = spot[1];
   var lx = s.c[0] - spot[0], ly = s.c[1] - spot[1];
   player.yaw = Math.atan2(-lx, -ly); player.pitch = -0.25;
@@ -1593,47 +1921,117 @@ function splash(x, z, big) {
   splashSound(x, 0.5, z, big);
 }
 
-function update(dt) {
+function moveInput() { // stick / keys -> fx (right), fy (forward), each -1..1
   var fx = 0, fy = 0;
   if (keys.w || keys.arrowup) fy += 1;
   if (keys.s || keys.arrowdown) fy -= 1;
   if (keys.a) fx -= 1;
   if (keys.d) fx += 1;
-  if (keys.arrowleft || keys.q) player.yaw += 1.8 * dt;
-  if (keys.arrowright || keys.e) player.yaw -= 1.8 * dt;
   fx += moveVec.x; fy += moveVec.y;
   var mag = Math.hypot(fx, fy);
   if (mag > 1) { fx /= mag; fy /= mag; }
-  var speed = (player.fly ? 60 : (keys.shift || Math.hypot(moveVec.x, moveVec.y) > 0.95 ? JOG : WALK)) / S * dt;
+  return [fx, fy];
+}
+function walkUpdate(dt) {
+  if (keys.arrowleft || keys.q) player.yaw += 1.8 * dt;
+  if (keys.arrowright || keys.e) player.yaw -= 1.8 * dt;
+  var mv = moveInput(), fx = mv[0], fy = mv[1];
+  var speed = (keys.shift || Math.hypot(moveVec.x, moveVec.y) > 0.95 ? JOG : WALK) / S * dt;
   // yaw 0 looks north (-y); positive yaw turns left
   var sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
   var dx = (-sy * fy + cy * fx) * speed, dy = (-cy * fy - sy * fx) * speed;
   if (dx || dy) {
-    if (player.fly) { player.x = Math.max(-400, Math.min(2400, player.x + dx)); player.y = Math.max(-200, Math.min(1800, player.y + dy)); }
-    else if (surface(player.x + dx, player.y + dy) !== null) { player.x += dx; player.y += dy; }
+    if (surface(player.x + dx, player.y + dy) !== null) { player.x += dx; player.y += dy; }
     else if (surface(player.x + dx, player.y) !== null) player.x += dx;   // slide along edges
     else if (surface(player.x, player.y + dy) !== null) player.y += dy;
   }
-  var target = player.fly ? FLY_H : (surface(player.x, player.y) || DOCK_H) + EYE;
-  player.h += (target - player.h) * Math.min(1, dt * (player.fly ? 2.2 : 10));
-  var bob = !player.fly && (dx || dy) ? Math.sin(performance.now() / 160) * 0.06 : 0;
+  var target = (surface(player.x, player.y) || DOCK_H) + EYE;
+  player.h += (target - player.h) * Math.min(1, dt * 10);
+  return dx || dy ? Math.sin(performance.now() / 160) * 0.06 : 0; // a little head bob while walking
+}
+function flyUpdate(dt) { // free flight: go where you look, climb and dive, with a little momentum
+  if (keys.arrowleft) player.yaw += 1.6 * dt;
+  if (keys.arrowright) player.yaw -= 1.6 * dt;
+  var mv = moveInput(), fx = mv[0], fy = mv[1], fu = flyUD;
+  if (keys[' '] || keys.e || keys.pageup) fu += 1;
+  if (keys.c || keys.q || keys.z || keys.pagedown) fu -= 1;
+  fu = Math.max(-1, Math.min(1, fu));
+  var sy = Math.sin(player.yaw), cy = Math.cos(player.yaw), sp = Math.sin(player.pitch), cp = Math.cos(player.pitch);
+  // speed grows with height, so skimming the docks is gentle and crossing town from up high is quick
+  var base = (16 + Math.max(0, player.h) * 0.5) * player.speedMul * (keys.shift ? 3 : 1);
+  var want = new THREE.Vector3(-sy * cp * fy + cy * fx, sp * fy + fu, -cy * cp * fy - sy * fx);
+  if (want.lengthSq() > 1) want.normalize();
+  want.multiplyScalar(base);
+  if (player.lift !== null) { // taking off: keep rising to the lift height unless you steer up or down yourself
+    if (fu || Math.abs(sp * fy) > 0.3) player.lift = null;
+    else { want.y += Math.max(-40, Math.min(40, (player.lift - player.h) * 1.8)); if (Math.abs(player.lift - player.h) < 1.5) player.lift = null; }
+  }
+  player.vel.lerp(want, 1 - Math.exp(-dt * 3.5));
+  var nx = player.x + player.vel.x * dt / S, ny = player.y + player.vel.z * dt / S, nh = player.h + player.vel.y * dt;
+  nx = Math.max(FLY_BOUNDS[0], Math.min(FLY_BOUNDS[2], nx)); ny = Math.max(FLY_BOUNDS[1], Math.min(FLY_BOUNDS[3], ny));
+  nh = Math.min(FLY_MAX, nh);
+  // can't pass through walls: a step up of a few feet (onto a dock or the riverwalk) is fine, a building isn't
+  var ok = function (x, y) { var g = groundAt(x, y); return g + FLY_MIN <= nh + (g <= LAND_H + 0.01 ? 6 : 0.5); };
+  if (ok(nx, ny)) { player.x = nx; player.y = ny; }
+  else if (ok(nx, player.y)) { player.x = nx; player.vel.z = 0; }
+  else if (ok(player.x, ny)) { player.y = ny; player.vel.x = 0; }
+  else { player.vel.x = player.vel.z = 0; }
+  var floor = groundAt(player.x, player.y) + FLY_MIN;
+  if (nh < floor) { nh = floor; if (player.vel.y < 0) player.vel.y = 0; }
+  player.h = nh;
+  return 0;
+}
+function landingUpdate(dt) { // the glide down to the dock or riverwalk after Land
+  var L = player.landing; L.t += dt;
+  var k = Math.min(1, L.t / L.dur), e = k * k * (3 - 2 * k);
+  player.x = L.x0 + (L.x1 - L.x0) * e; player.y = L.y0 + (L.y1 - L.y0) * e;
+  player.h = L.h0 + (L.h1 - L.h0) * (1 - Math.pow(1 - k, 2.2));
+  player.h = Math.max(player.h, groundAt(player.x, player.y) + FLY_MIN);
+  player.pitch = L.p0 + (-0.05 - L.p0) * e;
+  if (k >= 1) { player.landing = null; player.fly = false; player.vel.set(0, 0, 0); player.h = L.h1; paintFly(); }
+  return 0;
+}
+var shadowHalf = 0;
+function update(dt) {
+  var bob = player.landing ? landingUpdate(dt) : player.fly ? flyUpdate(dt) : walkUpdate(dt);
   camera.position.set(wx(player.x), player.h + bob, wz(player.y));
   camera.rotation.set(player.pitch, player.yaw, 0);
 
-  sun.position.set(camera.position.x + sunDir.x * 400, sunDir.y * 400, camera.position.z + sunDir.z * 400);
-  sun.target.position.set(camera.position.x, 0, camera.position.z);
-  if (skyDome) skyDome.position.set(camera.position.x, 0, camera.position.z); // the sky stays at infinity as you walk
+  // The sun's shadows cover more ground the higher you fly, centered a little ahead of where you're looking.
+  // The shadow box is snapped to whole shadow-map texels so edges don't shimmer as you move.
+  var alt = Math.max(0, player.h - LAND_H);
+  var half = Math.min(1600, Math.max(170, alt * 2.6 + 120));
+  half = Math.round(Math.pow(1.12, Math.round(Math.log(half) / Math.log(1.12))));
+  var sc = sun.shadow.camera;
+  if (half !== shadowHalf) {
+    shadowHalf = half; sc.left = sc.bottom = -half; sc.right = sc.top = half; sc.far = half * 2 + 1600; sc.updateProjectionMatrix();
+    sun.shadow.normalBias = 0.4 * half / 170;
+  }
+  var ahead = half * (player.fly ? 0.55 : 0.45), texel = 2 * half / sun.shadow.mapSize.x;
+  var scx = Math.round((camera.position.x - Math.sin(player.yaw) * ahead) / texel) * texel;
+  var scz = Math.round((camera.position.z - Math.cos(player.yaw) * ahead) / texel) * texel;
+  var sd = half + 800;
+  sun.position.set(scx + sunDir.x * sd, sunDir.y * sd, scz + sunDir.z * sd);
+  sun.target.position.set(scx, 0, scz);
+  // haze recedes as you climb, so the whole river shows from up high
+  scene.fog.near = 1200 + alt * 3; scene.fog.far = 5200 + alt * 5.5;
+  if (skyDome) skyDome.position.set(camera.position.x, 0, camera.position.z); // the sky stays at infinity as you move
   water.material.uniforms.time.value += dt * 0.6;
   if (marker.visible) { marker.children[1].position.y = 9 + Math.sin(performance.now() / 300) * 0.8; marker.rotation.y += dt; }
 
   if (frame++ % 10 === 0) {
-    var cx = camera.position.x, cz = camera.position.z, lim = player.fly ? 0 : 140 * 140;
-    labels.forEach(function (sp) { var ddx = sp.position.x - cx, ddz = sp.position.z - cz; sp.visible = ddx * ddx + ddz * ddz < lim; });
-    var where = player.fly ? 'Bird’s-eye view' : currentDock(player.x, player.y);
+    var cx = camera.position.x, cy2 = camera.position.y, cz = camera.position.z, lim = 140 * 140;
+    labels.forEach(function (sp) { var ddx = sp.position.x - cx, ddy = sp.position.y - cy2, ddz = sp.position.z - cz; sp.visible = ddx * ddx + ddy * ddy + ddz * ddz < lim; });
+    var where;
+    if (player.fly || player.landing) {
+      var near = nearestSlip(player.x, player.y, 70);
+      where = (player.landing ? 'Landing' : 'Flying') + ' · ' + Math.round(player.h) + ' ft up' + (near ? ' · over ' + near.dock + ' Dock' : '');
+    } else where = currentDock(player.x, player.y);
     if (where !== lastWhere) { $('dwWhere').textContent = where || ' '; $('dwWhere').hidden = !where; lastWhere = where; }
     var mi = $('dwMini'), r = mi.getBoundingClientRect(), wr = wrap.getBoundingClientRect(), dot = $('dwDot');
-    dot.style.left = (r.left - wr.left + (player.x - 40) / 1920 * r.width) + 'px';
-    dot.style.top = (r.top - wr.top + (player.y - 90) / 1410 * r.height) + 'px';
+    var px = Math.max(40, Math.min(1960, player.x)), py = Math.max(90, Math.min(1500, player.y));
+    dot.style.left = (r.left - wr.left + (px - 40) / 1920 * r.width) + 'px';
+    dot.style.top = (r.top - wr.top + (py - 90) / 1410 * r.height) + 'px';
     dot.style.setProperty('--yaw', (-player.yaw * 180 / Math.PI) + 'deg');
   }
   life(dt);
@@ -1659,12 +2057,26 @@ addEventListener('pageshow', function (e) {
   if (e.persisted && AU.master && AU.ctx) AU.master.gain.setTargetAtTime(AU.on ? 0.9 : 0, AU.ctx.currentTime, 0.2);
 });
 
+// Adaptive resolution: if frames come slowly, draw at a slightly lower resolution (and back up when there's room),
+// so it stays smooth on any computer or phone. Judged over ~1.5 s windows; long gaps (a hidden tab) don't count.
+var ar = { base: 1, scale: 1, t: 0, n: 0 };
+function adaptResolution(dt) {
+  if (dt > 0.25) return;
+  ar.t += dt; ar.n++;
+  if (ar.t < 1.5) return;
+  var avg = ar.t / ar.n, old = ar.scale; ar.t = ar.n = 0;
+  if (avg > 1 / 30 && ar.scale > 0.55) ar.scale = Math.max(0.55, ar.scale * 0.85);
+  else if (avg < 1 / 50 && ar.scale < 1) ar.scale = Math.min(1, ar.scale * 1.12);
+  if (ar.scale !== old) { renderer.setPixelRatio(ar.base * ar.scale); resize(); }
+}
 function loop() {
   requestAnimationFrame(loop);
   var r = wrap.getBoundingClientRect();
   if (r.bottom < 0 || r.top > innerHeight || document.hidden) { clock.getDelta(); if (AU.ctx && AU.ctx.state === 'running') AU.ctx.suspend(); return; }
   if (AU.ctx && AU.on && AU.ctx.state === 'suspended' && userTouched) AU.ctx.resume();
-  update(Math.min(clock.getDelta(), 0.1));
+  var dt = clock.getDelta();
+  adaptResolution(dt);
+  update(Math.min(dt, 0.1));
   if (composer) composer.render(); else renderer.render(scene, camera);
 }
 
@@ -1673,8 +2085,9 @@ function start() {
     $('dwWhere').textContent = 'Your browser can’t show 3D graphics (WebGL is off or unsupported).';
     return;
   }
-  fetch('images/marina-slip-map.svg').then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); }).then(function (txt) {
-    build(txt);
+  var svg = fetch('images/marina-slip-map.svg').then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); });
+  Promise.all([svg, preloadPhotos()]).then(function (got) {
+    build(got[0]);
     buildLife();
     bindInput();
     resize(); addEventListener('resize', resize); document.addEventListener('fullscreenchange', resize);
@@ -1684,8 +2097,9 @@ function start() {
     var want = new URLSearchParams(location.search).get('slip');
     if (want) goToSlip(want);
     $('dwWhere').textContent = '';
+    paintFly();
     loop();
-    window.dockWalk = { train: function () { return train; }, AU: AU, gulls: gulls, fishes: fishes, spawnMullet: spawnMullet, player: player, goToSlip: goToSlip, surface: surface, slips: slips, renderer: renderer, scene: scene, camera: camera, update: update };
+    window.dockWalk = { train: function () { return train; }, AU: AU, gulls: gulls, fishes: fishes, spawnMullet: spawnMullet, player: player, goToSlip: goToSlip, surface: surface, slips: slips, renderer: renderer, scene: scene, camera: camera, update: update, setFly: setFly, groundAt: groundAt };
   }).catch(function () { $('dwWhere').textContent = 'Couldn’t load the marina map. Please refresh to try again.'; });
 }
 start();

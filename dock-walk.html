@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Walk the Docks in 3D | New Bern Grand Marina</title>
-<meta name="description" content="Take a 3D stroll along the docks of New Bern Grand Marina and find your slip.">
-<link rel="stylesheet" href="style.css?v=202612011400">
-<script src="site-look.js?v=202612011400"></script>
+<meta name="description" content="Walk the docks of New Bern Grand Marina in 3D, or take off and fly freely over the marina, the Trent River and downtown New Bern.">
+<link rel="stylesheet" href="style.css?v=202612091523">
+<script src="site-look.js?v=202612091523"></script>
 </head>
 <body>
 
@@ -48,7 +48,7 @@
   <div class="container">
     <div class="eyebrow">Find Your Way</div>
     <h1>Walk the Docks in 3D</h1>
-    <p>Stroll the riverwalk and every dock, A through G, built from our slip map.</p>
+    <p>Stroll the riverwalk and every dock, A through G, built from our slip map &mdash; or take off and fly anywhere over the marina, the river and downtown.</p>
     <p><a href="marina-map.html" style="color:inherit;">&larr; Back to the Marina Map</a></p>
   </div>
 </div>
@@ -64,7 +64,7 @@
       <div class="dw-btns">
         <button type="button" id="dwSound" title="Sound on or off" aria-label="Sound">&#128266;<span class="dw-lbl"> Sound</span></button>
         <button type="button" id="dwHQ" title="Picture quality: HD adds soft contact shadows (turn off if it runs slowly)" aria-label="Picture quality">HD</button>
-        <button type="button" id="dwFly" title="Bird's-eye view" aria-label="Fly up">&#9650;<span class="dw-lbl"> Fly up</span></button>
+        <button type="button" id="dwFly" title="Take off and fly freely (F)" aria-label="Fly">&#9650;<span class="dw-lbl"> Fly</span></button>
         <button type="button" id="dwFull" title="Full screen">&#x26F6;</button>
       </div>
       <div class="dw-where" id="dwWhere">Loading the marina&hellip;</div>
@@ -72,9 +72,13 @@
       <div class="dw-dot" id="dwDot"></div>
       <div class="dw-help" id="dwHelp"></div>
       <div class="dw-stick" id="dwStick" hidden><div class="dw-knob" id="dwKnob"></div></div>
+      <div class="dw-updown" id="dwUpDown" hidden>
+        <button type="button" id="dwUp" aria-label="Climb">&#9650;</button>
+        <button type="button" id="dwDown" aria-label="Dive">&#9660;</button>
+      </div>
       <div class="dw-msg" id="dwMsg" hidden></div>
     </div>
-    <p class="map-caption">Docks, fingers and slips follow the marina slip map. Boats are for show and don&rsquo;t reflect who&rsquo;s actually in each slip. Turn your sound on to hear the gulls, the water and the freight trains on the trestle.</p>
+    <p class="map-caption">Docks, fingers and slips follow the marina slip map. Boats are for show and don&rsquo;t reflect who&rsquo;s actually in each slip. Press <strong>Fly</strong> (or F) to take off: fly wherever you look, climb with Space or E, dive with C or Q, and use the mouse wheel to set your speed. Turn your sound on to hear the gulls, the water and the freight trains on the trestle.</p>
   </div>
 </section>
 
@@ -97,6 +101,9 @@
 .dw-help { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 230px); padding: 6px 10px; border-radius: 8px; background: rgba(14,42,74,.7); color: #fff; font-size: 12.5px; line-height: 1.4; pointer-events: none; }
 .dw-stick { position: absolute; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%; background: rgba(255,255,255,.18); border: 2px solid rgba(255,255,255,.6); pointer-events: none; }
 .dw-knob { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(255,255,255,.75); }
+.dw-updown { position: absolute; right: 12px; bottom: 150px; display: flex; flex-direction: column; gap: 10px; }
+.dw-updown button { width: 58px; height: 58px; border: 2px solid rgba(255,255,255,.7); border-radius: 50%; background: rgba(14,42,74,.7); color: #fff; font-size: 22px; touch-action: none; }
+.dw-updown button:active { background: #e8b648; color: #0e2a4a; }
 .dw-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); max-width: 80%; padding: 14px 18px; border-radius: 10px; background: rgba(14,42,74,.88); color: #fff; text-align: center; font-size: 15px; }
 @media (max-width: 640px) {
   .dw-wrap { height: 72vh; border-radius: 10px; }
@@ -105,6 +112,7 @@
   .dw-go input { width: 104px; }
   .dw-btns button { padding: 8px 10px; }
   .dw-lbl { display: none; }
+  .dw-updown { bottom: 108px; }
 }
 </style>
 
@@ -135,6 +143,7 @@
   </div>
   <div class="container footer-bottom">
     <div>&copy; <span id="year"></span> New Bern Grand Marina. All rights reserved.</div>
+    <div><a href="dock-walk.html" class="fb-link">Walk the Docks in 3D</a></div>
     <div>Site content last updated 2026.</div>
   </div>
 </footer>
@@ -158,8 +167,8 @@
   </a>
 </nav>
 <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
-<script src="member-login.js?v=202612011400"></script>
+<script src="member-login.js?v=202612091523"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-<script type="module" src="dock-walk.js?v=202612011400"></script>
+<script type="module" src="dock-walk.js?v=202612091523"></script>
 </body>
 </html>

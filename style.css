@@ -1176,6 +1176,8 @@ footer.site-footer {
   font-size: 0.82rem;
   color: #7c8ea0;
 }
+.footer-bottom .fb-link { color: inherit; font-size: inherit; text-decoration: none; }
+.footer-bottom .fb-link:hover { color: var(--gold); text-decoration: underline; }
 
 /* Page hero (interior pages) */
 .page-hero {
