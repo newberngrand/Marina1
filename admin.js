@@ -2910,6 +2910,127 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
+  /* ---------- Voting list (Bylaws: before each meeting of members, an alphabetical list of the members
+     entitled to notice and to vote, with each member's address and the number of votes each may cast) ----------
+     One line per owner of record: every active, voting slip they hold is one vote. Always the whole membership,
+     whatever the list on screen is filtered to. */
+  var VL_SUFFIX = /^(jr|sr|ii|iii|iv|v|md|phd|esq)\.?$/i;
+  var VL_ENTITY = /\b(llc|l\.l\.c|inc|corp|corporation|company|co\.|ltd|lp|llp|partners|properties|ventures|management|investments|industries|marine|trust)\b|^\d/i;
+  function vlKey(name) {
+    return (name || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  // Alphabetize people by surname ("Richard & Amy Black" -> "Black, Richard & Amy"), companies and trusts by name.
+  function vlSortName(name) {
+    var n = (name || '').trim();
+    var head = n.split(/,\s*(?:trustees?\b|co-trustees?\b|as\b|jwros\b)/i)[0];
+    if (VL_ENTITY.test(head) && !/,\s*trustee/i.test(n)) return n.replace(/^the\s+/i, '');
+    // Already "Surname, Given" (one word before the comma).
+    if (/^[A-Za-z'\-]+,\s*[A-Za-z]/.test(n) && !VL_SUFFIX.test(n.split(',')[0])) return n;
+    var isInitial = function (t) { return /^[A-Z]\.?$/i.test(t); };
+    var parts = head.split(/\s*(?:,|&|\band\b)\s*/i);
+    // First look for a full name: two words that are not initials ("M. William" or "Thomas P." alone is a given name);
+    // failing that, take a name like "A. K. Foluke".
+    for (var pass = 2; pass >= 1; pass--) for (var i = 0; i < parts.length; i++) {
+      var w = parts[i].trim().split(/\s+/).filter(function (t) { return t && !VL_SUFFIX.test(t); });
+      if (w.length < 2 || w.filter(function (t) { return !isInitial(t); }).length < pass || isInitial(w[w.length - 1])) continue;
+      var last = w[w.length - 1];
+      if (w.length > 2 && /^(van|von|de|del|della|der|di|du|la|le|st\.?|mac|mc)$/i.test(w[w.length - 2])) last = w[w.length - 2] + ' ' + last;
+      var at = n.indexOf(' ' + last);
+      var rest = at === -1 ? n : (n.slice(0, at) + n.slice(at + 1 + last.length)).replace(/\s+,/g, ',').trim();
+      // "Phillip and Maria Vogt" rather than "Phillip and Maria Vogt" with the surname twice.
+      if (rest.slice(-(last.length + 1)) === ' ' + last && rest.indexOf(',') === -1) rest = rest.slice(0, -(last.length + 1));
+      return last + ', ' + rest;
+    }
+    return n;
+  }
+  function votingList() {
+    var groups = {}, order = [];
+    memRows.forEach(function (m) {
+      if (!hasReg(m) || !m.active || !m.can_vote) return;
+      var k = vlKey(vlSortName(m.owner_name));   // "R. Steve and Cathy Hargis" and "R. Steve Hargis and Cathy Hargis" are one member
+      var g = groups[k];
+      if (!g) { g = groups[k] = { name: m.owner_name || '', sort: vlSortName(m.owner_name), slips: [], lines: [], seen: {}, emails: [], missing: false }; order.push(g); }
+      g.slips.push(m.slip);
+      var x = regFor(m);
+      if (!x.r) g.missing = true;
+      x.owners.forEach(function (o) {
+        var line = { name: o.contact ? (o.name || '') + ' (contact ' + o.contact + ')' : (o.name || ''), address: (o.address || '').trim() };
+        var lk = vlKey(line.name) + '|' + vlKey(line.address);
+        if (!g.seen[lk]) { g.seen[lk] = 1; g.lines.push(line); }
+        if (o.email && g.emails.indexOf(o.email) === -1) g.emails.push(o.email);
+      });
+    });
+    order.forEach(function (g) {
+      g.slips.sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
+      // One owner line whose name is the owner of record needs no repeat of the name.
+      if (g.lines.length === 1 && vlKey(g.lines[0].name) === vlKey(g.name)) g.lines[0].name = '';
+    });
+    return order.sort(function (a, b) { return a.sort.localeCompare(b.sort, undefined, { sensitivity: 'base' }); });
+  }
+  function vlMeeting() {
+    var last = ''; try { last = localStorage.getItem('nbg_vl_meeting') || ''; } catch (e) {}
+    var t = prompt('Meeting this list is for (it prints as the heading). Leave blank for none.', last || 'Annual Meeting of Members');
+    if (t === null) return null;
+    t = t.trim(); try { localStorage.setItem('nbg_vl_meeting', t); } catch (e) {}
+    return t;
+  }
+  function printVotingList() {
+    if (!memRows.length) { alert('The member list is still loading. Try again in a moment.'); return; }
+    var meeting = vlMeeting(); if (meeting === null) return;
+    var list = votingList(), e = D.esc, votes = 0, noAddr = 0;
+    var rows = list.map(function (g, i) {
+      votes += g.slips.length;
+      var addr = g.lines.map(function (l) {
+        return '<div class="own">' + (l.name ? '<b>' + e(l.name) + '</b><br>' : '') +
+          (l.address ? e(l.address).replace(/\n/g, '<br>') : '<span class="warn">No address on file</span>') + '</div>';
+      }).join('');
+      if (!g.lines.some(function (l) { return l.address; })) noAddr++;
+      return '<tr><td class="n">' + (i + 1) + '</td><td><b>' + e(g.sort) + '</b>' + (g.sort !== g.name ? '<br><span class="sm">' + e(g.name) + '</span>' : '') + '</td>' +
+        '<td>' + addr + '</td><td class="v">' + g.slips.length + '</td><td>' + e(g.slips.join(', ')) + '</td></tr>';
+    }).join('');
+    var now = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Voting List – ' + e(meeting || now) + '</title><style>' +
+      'body{font-family:Arial,sans-serif;color:#1c2733;margin:24px;font-size:10.5pt}h1{font-size:15pt;margin:0}h2{font-size:12pt;margin:4px 0 0;font-weight:normal}' +
+      'p.sub{margin:6px 0 12px;color:#5c6b7a;font-size:9.5pt}table{width:100%;border-collapse:collapse}' +
+      'th,td{border:1px solid #c9d1d9;padding:5px 7px;vertical-align:top;text-align:left}th{background:#eef2f6;font-size:9.5pt}thead{display:table-header-group}' +
+      'tr{page-break-inside:avoid}td.n{color:#5c6b7a;text-align:right}td.v{text-align:center;font-weight:bold}tfoot td{font-weight:bold;background:#f6f8fa}' +
+      '.own+.own{margin-top:5px;padding-top:5px;border-top:1px dotted #c9d1d9}.sm{font-size:8.5pt;color:#5c6b7a}.warn{color:#9a2c1a}' +
+      '.sig{margin-top:28px;font-size:10pt}.sig span{display:inline-block;border-bottom:1px solid #1c2733;width:260px;margin:0 30px 0 6px}' +
+      '@page{margin:12mm}@media print{body{margin:0}}</style></head><body>' +
+      '<h1>New Bern Grand Marina Yacht Club – Members Entitled to Notice and to Vote</h1>' +
+      (meeting ? '<h2>' + e(meeting) + '</h2>' : '') +
+      '<p class="sub">Prepared ' + e(now) + ' · ' + list.length + ' member' + (list.length === 1 ? '' : 's') + ' · ' + votes + ' vote' + (votes === 1 ? '' : 's') +
+      ' (one vote per voting slip) · addresses are the notice mailing addresses in the Secretary’s Registry' +
+      (noAddr ? ' · <span class="warn">' + noAddr + ' without an address</span>' : '') + '</p>' +
+      '<table><thead><tr><th style="width:4%">#</th><th style="width:30%">Member</th><th style="width:44%">Address</th><th style="width:7%">Votes</th><th style="width:15%">Slip(s)</th></tr></thead><tbody>' + rows +
+      '</tbody><tfoot><tr><td></td><td>Total</td><td>' + list.length + ' members</td><td class="v">' + votes + '</td><td></td></tr></tfoot></table>' +
+      '<div class="sig">Secretary<span></span>Date<span style="width:140px"></span></div>' +
+      '<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>';
+    var win = window.open('', '_blank');
+    if (!win) { alert('Your browser blocked the print window. Allow pop-ups for this site and try again.'); return; }
+    win.document.open(); win.document.write(html); win.document.close();
+  }
+  function votingListCsv() {
+    if (!memRows.length) { alert('The member list is still loading. Try again in a moment.'); return; }
+    var meeting = vlMeeting(); if (meeting === null) return;
+    function q(v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }
+    var list = votingList(), votes = 0;
+    var lines = [];
+    if (meeting) lines.push(q('Members entitled to notice and to vote – ' + meeting));
+    lines.push(['#', 'Member (alphabetical)', 'Owner of record', 'Notice mailing address', 'Votes', 'Slips', 'Email'].map(q).join(','));
+    list.forEach(function (g, i) {
+      votes += g.slips.length;
+      var addr = g.lines.map(function (l) { return (l.name ? l.name + ': ' : '') + (l.address || 'No address on file').replace(/\r?\n/g, ', '); }).join(' | ');
+      lines.push([i + 1, g.sort, g.name, addr, g.slips.length, g.slips.join(', '), g.emails.join(', ')].map(q).join(','));
+    });
+    lines.push(['', 'Total', list.length + ' members', '', votes, '', ''].map(q).join(','));
+    var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'Voting_List_' + today() + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
   function wireRegistry() {
     $('regAddOwner').addEventListener('click', function () {
       var list = regReadOwners(); list.push({});
@@ -3055,6 +3176,8 @@
     $('memSort').addEventListener('change', drawMembers);
     $('memPrint').addEventListener('click', printRegistry);
     $('memCsv').addEventListener('click', registryCsv);
+    $('memVotePrint').addEventListener('click', printVotingList);
+    $('memVoteCsv').addEventListener('click', votingListCsv);
     $('memRows').addEventListener('click', function (e) {
       var b = e.target.closest('button[data-slip]');
       if (!b) return;
