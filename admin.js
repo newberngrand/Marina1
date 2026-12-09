@@ -2468,7 +2468,7 @@
       if (show === 'admins' && !m.is_admin && !m.admin_rights) return false;
       if (show === 'board' && !m.is_board) return false;
       if (show.indexOf('c:') === 0 && m.member_class !== show.slice(2)) return false;
-      var rg = memReg[m.slip], rgText = rg ? [rg.cert_number, rg.lender_name].concat((rg.owners || []).map(function (o) { return [o.name, o.email, o.phone].join(' '); })).join(' ') : '';
+      var rg = memReg[m.slip], rgText = rg ? [rg.cert_number, rg.lender_name].concat((rg.owners || []).map(function (o) { return [o.name, o.contact, o.address, o.other_address, o.email, o.alt_email, o.phone].join(' '); })).join(' ') : '';
       return !f || (m.slip + ' ' + m.owner_name + ' ' + (m.email || '') + ' ' + (memNotes[m.slip] || '') + ' ' + rgText).toLowerCase().indexOf(f) !== -1;
     });
   }
@@ -2659,8 +2659,11 @@
     return '<div class="reg-owner" data-owner="' + i + '"><div class="reg-owner-top"><span>Owner ' + (i + 1) + '</span>' +
       '<button type="button" class="btn-sm btn-danger" data-reg-remove="' + i + '">Remove</button></div><div class="admin-grid">' +
       '<label>Name<input type="text" data-f="name" maxlength="200" value="' + D.esc(o.name || '') + '"></label>' +
+      '<label>Contact person <span class="note">(for an LLC, trust or company)</span><input type="text" data-f="contact" maxlength="200" autocomplete="off" value="' + D.esc(o.contact || '') + '"></label>' +
       '<label>Notice mailing address<textarea data-f="address" rows="2" maxlength="500">' + D.esc(o.address || '') + '</textarea></label>' +
+      '<label>Other address <span class="note">(seasonal, local or second address)</span><textarea data-f="other_address" rows="2" maxlength="500">' + D.esc(o.other_address || '') + '</textarea></label>' +
       '<label>Email<input type="text" data-f="email" maxlength="254" inputmode="email" autocomplete="off" value="' + D.esc(o.email || '') + '"></label>' +
+      '<label>Alternate email <span class="note">(separate several with commas)</span><input type="text" data-f="alt_email" maxlength="500" inputmode="email" autocomplete="off" value="' + D.esc(o.alt_email || '') + '"></label>' +
       '<label>Phone<input type="text" inputmode="tel" data-f="phone" maxlength="40" autocomplete="off" value="' + D.esc(o.phone || '') + '"></label>' +
       '<label>Date the address was filed<input type="date" data-f="filed_on" value="' + D.esc(o.filed_on || '') + '"></label>' +
       '<label class="check" style="align-self:end"><input type="checkbox" data-f="in_writing"' + (o.in_writing ? ' checked' : '') + '> Address came in writing</label>' +
@@ -2682,7 +2685,7 @@
   function regCollect() {
     return {
       cert_number: $('regCert').value.trim() || null,
-      owners: regReadOwners().filter(function (o) { return o.name || o.address || o.email || o.phone || o.filed_on || o.in_writing; }),
+      owners: regReadOwners().filter(function (o) { return o.name || o.contact || o.address || o.other_address || o.email || o.alt_email || o.phone || o.filed_on || o.in_writing; }),
       lender_name: $('regLender').value.trim() || null,
       lender_address: $('regLenderAddr').value.trim() || null,
       lender_notice: $('regNotice').checked,
@@ -2720,6 +2723,8 @@
     var v = regCollect();
     var badEmail = v.owners.filter(function (o) { return o.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(o.email); })[0];
     if (badEmail) return 'Registry: the email for ' + (badEmail.name || 'an owner') + ' doesn’t look right.';
+    var badAlt = v.owners.filter(function (o) { return o.alt_email && o.alt_email.split(/[,;\s]+/).filter(Boolean).some(function (x) { return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x); }); })[0];
+    if (badAlt) return 'Registry: the alternate email for ' + (badAlt.name || 'an owner') + ' doesn’t look right.';
     if (v.owners.some(function (o) { return !o.name; })) return 'Registry: every owner line needs a name (or remove the empty line).';
     if (!$('regInitials').value.trim()) return 'Registry: please enter the Secretary’s initials for this update.';
     return '';
@@ -2739,8 +2744,10 @@
   }
   function regSummary(x) {
     var owners = (x.owners || []).map(function (o) {
-      return '<li><strong>' + D.esc(o.name || '') + '</strong>' + (o.address ? '<br>' + D.esc(o.address).replace(/\n/g, '<br>') : '') +
-        (o.email || o.phone ? '<br>' + D.esc([o.email, o.phone].filter(Boolean).join(' · ')) : '') +
+      return '<li><strong>' + D.esc(o.name || '') + '</strong>' + (o.contact ? ' <span class="note">(contact ' + D.esc(o.contact) + ')</span>' : '') +
+        (o.address ? '<br>' + D.esc(o.address).replace(/\n/g, '<br>') : '') +
+        (o.other_address ? '<br><span class="note">Other address: ' + D.esc(o.other_address).replace(/\n/g, ', ') + '</span>' : '') +
+        (o.email || o.alt_email || o.phone ? '<br>' + D.esc([o.email, o.alt_email, o.phone].filter(Boolean).join(' · ')) : '') +
         (o.filed_on ? '<br><span class="note">Address filed ' + D.esc(D.fmtDay(o.filed_on)) + (o.in_writing ? ', in writing' : ', not in writing') + '</span>' : '') + '</li>';
     }).join('');
     return '<div class="note">Certificate: ' + D.esc(x.cert_number || '—') + '</div><ul style="margin:4px 0">' + (owners || '<li class="note">No owners listed</li>') + '</ul>' +
@@ -2851,8 +2858,10 @@
     var rows = list.map(function (m) {
       var x = regFor(m), r = x.r;
       var owners = x.owners.map(function (o) {
-        return '<div class="own"><b>' + e(o.name || '') + '</b>' + (o.address ? '<br>' + e(o.address).replace(/\n/g, '<br>') : '') +
-          (o.email || o.phone ? '<br><span class="sm">' + e([o.email, o.phone].filter(Boolean).join(' \u00b7 ')) + '</span>' : '') +
+        return '<div class="own"><b>' + e(o.name || '') + '</b>' + (o.contact ? ' <span class="sm">(contact ' + e(o.contact) + ')</span>' : '') +
+          (o.address ? '<br>' + e(o.address).replace(/\n/g, '<br>') : '') +
+          (o.other_address ? '<br><span class="sm">Other address: ' + e(o.other_address).replace(/\n/g, ', ') + '</span>' : '') +
+          (o.email || o.alt_email || o.phone ? '<br><span class="sm">' + e([o.email, o.alt_email, o.phone].filter(Boolean).join(' \u00b7 ')) + '</span>' : '') +
           (o.filed_on || o.in_writing ? '<br><span class="sm">Filed ' + (fd(o.filed_on) || '\u2014') + (o.in_writing ? ', in writing' : ', not in writing') + '</span>' : '') + '</div>';
       }).join('');
       var lender = r && (r.lender_name || r.lender_address)
@@ -2883,13 +2892,13 @@
     var list = memVisible();
     if (!list.length) { alert('No slips are listed. Change the search or the Show menu first.'); return; }
     function q(v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }
-    var lines = [['Slip', 'Type', 'Active', 'Can vote', 'Certificate #', 'Owner #', 'Name', 'Notice mailing address', 'Email', 'Phone', 'Address filed', 'In writing',
+    var lines = [['Slip', 'Type', 'Active', 'Can vote', 'Certificate #', 'Owner #', 'Name', 'Contact person', 'Notice mailing address', 'Other address', 'Email', 'Alternate email', 'Phone', 'Address filed', 'In writing',
       'Lender', 'Lender address', 'Lender requested 18.1 notice', '18.1 notice date', 'Register updated', 'Secretary initials', 'In registry'].map(q).join(',')];
     list.forEach(function (m) {
       var x = regFor(m), r = x.r;
       x.owners.forEach(function (o, i) {
         lines.push([m.slip, m.is_admin ? 'Admin login' : CLASS_LABEL[m.member_class || 'certificated'], m.active ? 'Yes' : 'No', m.can_vote ? 'Yes' : 'No',
-          r ? r.cert_number : '', i + 1, o.name, (o.address || '').replace(/\r?\n/g, ', '), o.email, o.phone, o.filed_on || '', o.filed_on || o.in_writing ? (o.in_writing ? 'Yes' : 'No') : '',
+          r ? r.cert_number : '', i + 1, o.name, o.contact, (o.address || '').replace(/\r?\n/g, ', '), (o.other_address || '').replace(/\r?\n/g, ', '), o.email, o.alt_email, o.phone, o.filed_on || '', o.filed_on || o.in_writing ? (o.in_writing ? 'Yes' : 'No') : '',
           r ? r.lender_name : '', r ? (r.lender_address || '').replace(/\r?\n/g, ', ') : '', r ? (r.lender_notice ? 'Yes' : 'No') : '', r ? r.lender_notice_date || '' : '',
           r ? r.updated_on : '', r ? r.secretary_initials : '', r ? 'Yes' : 'No'].map(q).join(','));
       });
