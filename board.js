@@ -629,7 +629,7 @@
       '<button type="button" class="btn-sm" data-br-toggle="' + i + '">' + (rv.status === 'open' ? 'Close review' : 'Reopen') + '</button> ' +
       (rv.created_by_slip === me.board_slip || amAdmin ? '<button type="button" class="btn-sm btn-danger" data-br-del="' + i + '">Delete</button>' : '') + '</div>';
     h += '<div class="member-login-note" id="brN-' + rv.id + '"' + (brOpen[rv.id] ? '' : ' hidden') + '>' + D.esc(brOpen[rv.id] || '') + '</div>';
-    h += '<form class="member-form board-upload" id="brEdit-' + rv.id + '" hidden></form></div>';
+    h += '<form class="member-form wide-form" id="brEdit-' + rv.id + '" hidden></form></div>';
     return h;
   }
 
@@ -825,12 +825,12 @@
   function agentCard(a, i) {
     var runs = agRuns[a.id] || [], last = runs[0];
     var times = (a.run_hours || []).slice().sort(function (x, y) { return x - y; }).map(hourLabel).join(', ');
-    var h = '<form class="br-card member-form" data-ag="' + i + '"><div class="br-head"><h4>' + D.esc(a.name) + '</h4>' +
+    var h = '<form class="br-card wide-form ag-form" data-ag="' + i + '"><div class="br-head"><h4>' + D.esc(a.name) + '</h4>' +
       '<span class="badge ' + (a.enabled ? 'badge-social">On' : 'badge-notice">Off') + '</span></div>' +
       '<p class="note" style="margin:6px 0">' + D.esc(a.description) + '</p>' +
       '<p class="note" style="margin:0 0 8px">' + (a.enabled && times ? 'Runs at ' + D.esc(times) + ' Eastern.' : 'Not running.') +
       ' Last run: ' + (last ? D.esc(fmtDate(last.ran_at)) + ' (' + (last.sent ? last.matched + ' message' + (last.matched === 1 ? '' : 's') + ' found, alert sent' : 'nothing new') + ')' : 'none recorded yet') + '</p>' +
-      '<label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="enabled"' + (a.enabled ? ' checked' : '') + '> Agent is on</label>' +
+      '<label class="ag-on"><input type="checkbox" name="enabled"' + (a.enabled ? ' checked' : '') + '> Agent is on</label>' +
       '<div style="margin-top:10px"><strong style="color:var(--navy);font-size:.86rem">Days</strong><div class="ag-days">' +
       DAYS.map(function (d, n) { return '<label><input type="checkbox" name="day" value="' + n + '"' + ((a.run_days || []).indexOf(n) !== -1 ? ' checked' : '') + '> ' + d + '</label>'; }).join('') + '</div></div>' +
       '<div style="margin-top:6px"><strong style="color:var(--navy);font-size:.86rem">Check times (Eastern)</strong><div class="ag-hours">' +
