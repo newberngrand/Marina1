@@ -2974,9 +2974,18 @@
     t = t.trim(); try { localStorage.setItem('nbg_vl_meeting', t); } catch (e) {}
     return t;
   }
+  // Date shown as "Prepared ..." on the list: the record date the Secretary sets, remembered for next time.
+  function vlPrepared() {
+    var last = ''; try { last = localStorage.getItem('nbg_vl_prepared') || ''; } catch (e) {}
+    var t = prompt('Date prepared (prints on the list).', last || 'November 25, 2026');
+    if (t === null) return null;
+    t = t.trim(); try { localStorage.setItem('nbg_vl_prepared', t); } catch (e) {}
+    return t;
+  }
   function printVotingList() {
     if (!memRows.length) { alert('The member list is still loading. Try again in a moment.'); return; }
     var meeting = vlMeeting(); if (meeting === null) return;
+    var prepared = vlPrepared(); if (prepared === null) return;
     var list = votingList(), e = D.esc, votes = 0, noAddr = 0;
     var rows = list.map(function (g, i) {
       votes += g.slips.length;
@@ -2988,7 +2997,7 @@
       return '<tr><td class="n">' + (i + 1) + '</td><td><b>' + e(g.sort) + '</b>' + (g.sort !== g.name ? '<br><span class="sm">' + e(g.name) + '</span>' : '') + '</td>' +
         '<td>' + addr + '</td><td class="v">' + g.slips.length + '</td><td>' + e(g.slips.join(', ')) + '</td></tr>';
     }).join('');
-    var now = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    var now = prepared || new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
     var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Voting List – ' + e(meeting || now) + '</title><style>' +
       'body{font-family:Arial,sans-serif;color:#1c2733;margin:24px;font-size:10.5pt}h1{font-size:15pt;margin:0}h2{font-size:12pt;margin:4px 0 0;font-weight:normal}' +
       'p.sub{margin:6px 0 12px;color:#5c6b7a;font-size:9.5pt}table{width:100%;border-collapse:collapse}' +
@@ -3013,10 +3022,11 @@
   function votingListCsv() {
     if (!memRows.length) { alert('The member list is still loading. Try again in a moment.'); return; }
     var meeting = vlMeeting(); if (meeting === null) return;
+    var prepared = vlPrepared(); if (prepared === null) return;
     function q(v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }
     var list = votingList(), votes = 0;
     var lines = [];
-    if (meeting) lines.push(q('Members entitled to notice and to vote – ' + meeting));
+    lines.push(q('Members entitled to notice and to vote' + (meeting ? ' – ' + meeting : '') + (prepared ? ' – Prepared ' + prepared : '')));
     lines.push(['#', 'Member (alphabetical)', 'Owner of record', 'Notice mailing address', 'Votes', 'Slips', 'Email'].map(q).join(','));
     list.forEach(function (g, i) {
       votes += g.slips.length;
