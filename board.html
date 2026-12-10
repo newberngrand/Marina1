@@ -6,8 +6,8 @@
 <title>Board | New Bern Grand Marina</title>
 <meta name="description" content="Board of Directors: review and approve meeting minutes.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=202612100956">
-<script src="site-look.js?v=202612100956"></script>
+<link rel="stylesheet" href="style.css?v=202612101029">
+<script src="site-look.js?v=202612101029"></script>
 </head>
 <body data-member-portal>
 
@@ -48,8 +48,8 @@
 <div class="page-hero">
   <div class="container">
     <div class="eyebrow">Board of Directors</div>
-    <h1>Meeting Minutes Review</h1>
-    <p>New minutes stay hidden from members until every board member has read and approved them.</p>
+    <h1>Board Page</h1>
+    <p>Documents to review, meeting minutes, and the agents working for the board.</p>
     <p><a href="member-portal.html" style="color:inherit;">&larr; Back to the Member Portal</a></p>
   </div>
 </div>
@@ -58,10 +58,22 @@
   <div class="container">
     <div id="boardStatus" class="portal-card"><p class="note" style="margin:0">Loading&hellip;</p></div>
     <div id="boardBody" hidden>
+      <div class="admin-tabs board-tabs" role="tablist">
+        <button type="button" class="admin-tab" data-btab="documents" role="tab">Documents <span class="doc-count" id="docTabCount" hidden></span></button>
+        <button type="button" class="admin-tab" data-btab="minutes" role="tab">Minutes <span class="board-count" hidden></span></button>
+        <button type="button" class="admin-tab" data-btab="agents" role="tab">Agents</button>
+      </div>
+
+      <!-- DOCUMENTS -->
+      <div class="board-panel" data-bpanel="documents" hidden>
       <div class="portal-card">
-        <h3>Minutes waiting for your approval</h3>
-        <p class="note" style="margin:-4px 0 14px">Read each set of minutes here, then <strong>Approve</strong> (you can add a suggested change) or <strong>Suggest a change</strong> without approving. Whoever edits the minutes sees every suggestion. Your approval stands if they are edited later; you&rsquo;ll be shown what changed. When all board members have approved, the PDF is made and the minutes are published to members.</p>
-        <div id="reviewList"><p class="note">Loading&hellip;</p></div>
+        <h3>Documents for board review</h3>
+        <p class="note" style="margin:-4px 0 12px">Choose which board members need to review a document and by when. Each reviewer gets an email with a private link, and can also respond here. Reminder emails go only to reviewers who haven&rsquo;t responded yet.</p>
+        <div id="brList"><p class="note">Loading&hellip;</p></div>
+        <details class="board-doc-add" id="brAddBox">
+          <summary class="btn btn-outline">+ Add a Document for Review</summary>
+          <form class="member-form board-upload" id="brForm"></form>
+        </details>
       </div>
       <div class="portal-card">
         <h3>Board Documents</h3>
@@ -80,6 +92,24 @@
             <div class="portal-actions" style="margin-top:4px"><button type="submit" class="btn btn-gold" id="bdDocSave">Upload</button></div>
           </form>
         </details>
+      </div>
+      </div>
+
+      <!-- AGENTS -->
+      <div class="board-panel" data-bpanel="agents" hidden>
+      <div class="portal-card">
+        <h3>Agents</h3>
+        <p class="note" style="margin:-4px 0 12px">Agents are automated helpers that run on a schedule. Changes here take effect at the agent&rsquo;s next run. To add a new kind of agent, ask the site administrator.</p>
+        <div id="agList"><p class="note">Loading&hellip;</p></div>
+      </div>
+      </div>
+
+      <!-- MINUTES -->
+      <div class="board-panel" data-bpanel="minutes" hidden>
+      <div class="portal-card">
+        <h3>Minutes waiting for your approval</h3>
+        <p class="note" style="margin:-4px 0 14px">Read each set of minutes here, then <strong>Approve</strong> (you can add a suggested change) or <strong>Suggest a change</strong> without approving. Whoever edits the minutes sees every suggestion. Your approval stands if they are edited later; you&rsquo;ll be shown what changed. When all board members have approved, the PDF is made and the minutes are published to members.</p>
+        <div id="reviewList"><p class="note">Loading&hellip;</p></div>
       </div>
       <div class="portal-card">
         <h3>Write minutes</h3>
@@ -125,6 +155,7 @@
       <div class="portal-card">
         <h3>Recently published</h3>
         <div id="publishedList"><p class="note">Loading&hellip;</p></div>
+      </div>
       </div>
     </div>
   </div>
@@ -181,9 +212,9 @@
   </a>
 </nav>
 <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
-<script src="member-login.js?v=202612100956"></script>
-<script src="member-data.js?v=202612100956"></script>
-<script src="minutes-tools.js?v=202612100956"></script>
-<script src="board.js?v=202612100956"></script>
+<script src="member-login.js?v=202612101029"></script>
+<script src="member-data.js?v=202612101029"></script>
+<script src="minutes-tools.js?v=202612101029"></script>
+<script src="board.js?v=202612101029"></script>
 </body>
 </html>

@@ -1,5 +1,7 @@
-/* Board page: board members read, approve and suggest changes to meeting minutes, write minutes,
-   and upload minutes written elsewhere. Minutes stay hidden from members until every board member
+/* Board page, in three tabs. Documents: documents the board must review by a due date (with
+   reminder emails), plus the board-only document library. Agents: settings for the scheduled
+   agents (when they run, who gets their emails). Minutes: board members read, approve and
+   suggest changes to meeting minutes, write minutes, and upload minutes written elsewhere. Minutes stay hidden from members until every board member
    has approved them; then they are published (minutes written here get their PDF at that point). */
 (function () {
   var D = window.MemberData, sb = null, me = null;
@@ -32,7 +34,10 @@
         if (justSubmitted) history.replaceState(null, '', location.pathname);
         loadPublished();
         cleanStaleFiles();
+        setupTabs();
         setupBoardDocs();
+        setupReviews();
+        setupAgents();
         setupUpload();
         setupWriting();
       });
@@ -507,6 +512,381 @@
         })
         .catch(function (ex) { err.textContent = ex.message; err.hidden = false; })
         .then(function () { btn.disabled = false; btn.textContent = 'Upload for Board Review'; });
+    });
+  }
+
+  /* ---------- menu: Documents / Minutes / Agents ---------- */
+  function setupTabs() {
+    var tabs = document.querySelectorAll('[data-btab]');
+    function show(name) {
+      tabs.forEach(function (t) { t.classList.toggle('active', t.getAttribute('data-btab') === name); t.setAttribute('aria-selected', t.getAttribute('data-btab') === name); });
+      document.querySelectorAll('[data-bpanel]').forEach(function (p) { p.hidden = p.getAttribute('data-bpanel') !== name; });
+      try { localStorage.setItem('boardTab', name); } catch (e) {}
+      if (location.hash.slice(1) !== name) history.replaceState(null, '', location.pathname + location.search + '#' + name);
+    }
+    tabs.forEach(function (t) { t.addEventListener('click', function () { show(t.getAttribute('data-btab')); }); });
+    var want = location.hash.slice(1);
+    if (/[?&]submitted=1/.test(location.search)) want = 'minutes';
+    if (!document.querySelector('[data-btab="' + want.replace(/[^a-z]/g, '') + '"]')) {
+      try { want = localStorage.getItem('boardTab') || ''; } catch (e) { want = ''; }
+    }
+    show(document.querySelector('[data-btab="' + String(want).replace(/[^a-z]/g, '') + '"]') ? want : 'documents');
+  }
+
+  function showErr(el, msg) { el.textContent = msg || ''; el.hidden = !msg; }
+  function callFn(name, payload) {
+    return sb.functions.invoke(name, { body: payload }).then(function (r) {
+      if (r.error) {
+        var ctx = r.error.context;
+        if (ctx && typeof ctx.json === 'function') {
+          return ctx.json().then(function (b) { throw new Error(b.error || r.error.message); }, function () { throw new Error(r.error.message); });
+        }
+        throw new Error(r.error.message);
+      }
+      if (r.data && r.data.error) throw new Error(r.data.error);
+      return r.data;
+    });
+  }
+  function safeName(n) { return n.normalize('NFKD').replace(/[^\w.\-]+/g, '-').replace(/-+/g, '-').slice(-80); }
+  function hourLabel(h) { return ((h + 11) % 12 + 1) + ':01 ' + (h < 12 ? 'AM' : 'PM'); }
+  function timeLabel(t) {
+    if (!t) return '';
+    var p = t.split(':'), h = +p[0];
+    return ((h + 11) % 12 + 1) + ':' + p[1] + ' ' + (h < 12 ? 'AM' : 'PM');
+  }
+
+  /* ---------- documents for board review ---------- */
+  // Rows in doc_reviews with board = true. Reviewers are board members (doc_reviewers.via = 'board');
+  // the "review" edge function emails them their private link and sends due reminders.
+  var brReviews = [], brPeople = {}, brBoard = [], amAdmin = false, brOpen = {};
+  var DECIDED = { approved: ['Approved', 'badge-social'], changes: ['Changes requested', 'badge-vote'], comment: ['Commented', 'badge-meeting'] };
+
+  function dueAt(rv) {  // the due moment, in Eastern time, as a Date
+    if (!rv.due_date) return null;
+    var guess = new Date(rv.due_date + 'T' + (rv.due_time || '17:00').slice(0, 5) + ':00Z');
+    var et = new Date(guess.toLocaleString('en-US', { timeZone: 'America/New_York' }));
+    var utc = new Date(guess.toLocaleString('en-US', { timeZone: 'UTC' }));
+    return new Date(guess.getTime() + (utc - et));
+  }
+  function remText(r) { return r.n === 0 ? 'at the due time' : r.n + ' ' + (r.n === 1 ? r.unit.replace(/s$/, '') : r.unit) + ' before'; }
+
+  function loadReviews() {
+    return Promise.all([
+      sb.from('doc_reviews').select('*').eq('board', true).order('created_at', { ascending: false }).limit(200),
+      sb.from('doc_reviewers').select('*').limit(5000)
+    ]).then(function (res) {
+      if (res[0].error) { $('brList').innerHTML = '<p class="member-login-error">' + D.esc(res[0].error.message) + '</p>'; return; }
+      brReviews = res[0].data || [];
+      brPeople = {};
+      (res[1].data || []).forEach(function (x) { (brPeople[x.review_id] = brPeople[x.review_id] || []).push(x); });
+      brReviews.sort(function (a, b) {
+        return (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || String(a.due_date || '9999').localeCompare(String(b.due_date || '9999'));
+      });
+      var open = brReviews.filter(function (r) { return r.status === 'open'; }), closed = brReviews.filter(function (r) { return r.status !== 'open'; });
+      $('brList').innerHTML = (open.length ? open.map(reviewCard).join('') : '<p class="note">No documents are waiting for board review.</p>') +
+        (closed.length ? '<details class="doc-year"><summary>Closed reviews (' + closed.length + ')</summary>' + closed.map(reviewCard).join('') + '</details>' : '');
+      var mine = open.filter(function (r) { return (brPeople[r.id] || []).some(function (p) { return p.slip === me.board_slip && !p.decision; }); }).length;
+      $('docTabCount').textContent = mine; $('docTabCount').hidden = !mine;
+    });
+  }
+
+  function reviewCard(rv) {
+    var i = brReviews.indexOf(rv), people = (brPeople[rv.id] || []).slice().sort(function (a, b) { return (a.name || a.email).localeCompare(b.name || b.email); });
+    var done = people.filter(function (p) { return p.decision; }).length, due = dueAt(rv), late = due && due < new Date() && rv.status === 'open';
+    var mine = people.filter(function (p) { return p.slip === me.board_slip; })[0];
+    var h = '<div class="br-card' + (rv.status !== 'open' ? ' br-closed' : '') + '" id="br-' + rv.id + '"><div class="br-head"><h4>' + D.esc(rv.title) + '</h4>' +
+      '<span class="note">' + (rv.status === 'open' ? '' : '<span class="badge badge-notice">Closed</span> ') + done + ' of ' + people.length + ' responded</span></div>';
+    h += '<div class="note">' + (rv.due_date ? '<span class="' + (late ? 'br-due-late' : '') + '">Due ' + D.esc(D.fmtDay(rv.due_date)) + ' at ' + D.esc(timeLabel(rv.due_time)) + (late ? ' (past due)' : '') + '</span>' : 'No due date') +
+      ' &middot; Added by ' + D.esc(rv.created_by || 'a board member') + '</div>';
+    var rem = (rv.reminders || []);
+    h += '<div class="note">' + (rem.length && rv.due_date ? 'Reminders: ' + rem.map(remText).map(D.esc).join(', ') : 'No reminder emails') + '</div>';
+    if (rv.message) h += '<p style="margin:8px 0">' + D.esc(rv.message).replace(/\n/g, '<br>') + '</p>';
+    h += '<div class="portal-actions" style="margin:8px 0"><button type="button" class="btn btn-gold" data-br-open="' + i + '">Open ' + D.esc(rv.file_name) + '</button></div>';
+    if (mine && rv.status === 'open') {
+      h += '<div class="br-mine">' + (mine.decision ? '<strong>Your response: ' + DECIDED[mine.decision][0] + '</strong>' + (mine.comment ? ' &mdash; ' + D.esc(mine.comment) : '') + '<div class="note">You can change it until the review is closed.</div>'
+        : '<strong>Your review is needed.</strong>') +
+        '<textarea id="brC-' + rv.id + '" maxlength="4000" placeholder="Comment (needed for changes or a comment)"></textarea>' +
+        '<div class="row-actions"><button type="button" class="btn-sm" data-br-resp="approved" data-br="' + i + '">Approve</button> ' +
+        '<button type="button" class="btn-sm" data-br-resp="changes" data-br="' + i + '">Request changes</button> ' +
+        '<button type="button" class="btn-sm" data-br-resp="comment" data-br="' + i + '">Comment only</button></div>' +
+        '<div class="member-login-error" id="brE-' + rv.id + '" hidden></div></div>';
+    }
+    h += '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Reviewer</th><th>Emailed</th><th>Opened</th><th>Response</th><th></th></tr></thead><tbody>' +
+      (people.length ? people.map(function (p) {
+        return '<tr><td>' + D.esc(p.name || p.email) + (p.slip ? ' <span class="note">(' + D.esc(p.slip) + ')</span>' : '') + '</td>' +
+          '<td>' + (p.email_status === 'sent' ? D.esc(fmtDate(p.invited_at)) : p.email_status === 'failed' ? '<span class="br-due-late" title="' + D.esc(p.email_error || '') + '">Failed</span>' : 'Not yet') + '</td>' +
+          '<td>' + (p.viewed_at ? D.esc(fmtDate(p.viewed_at)) : '<span class="note">Not yet</span>') + '</td>' +
+          '<td>' + (p.decision ? '<span class="badge ' + DECIDED[p.decision][1] + '">' + DECIDED[p.decision][0] + '</span>' + (p.comment ? '<div class="note">' + D.esc(p.comment).replace(/\n/g, '<br>') + '</div>' : '') : '<span class="note">Waiting</span>') + '</td>' +
+          '<td>' + (rv.status === 'open' && !p.decision ? '<button type="button" class="btn-sm" data-br-resend="' + p.id + '">Email again</button>' : '') + '</td></tr>';
+      }).join('') : '<tr><td colspan="5" class="note">No reviewers yet. Use Edit to choose them.</td></tr>') + '</tbody></table></div>';
+    h += '<div class="row-actions" style="margin-top:10px"><button type="button" class="btn-sm" data-br-edit="' + i + '">Edit</button> ' +
+      '<button type="button" class="btn-sm" data-br-toggle="' + i + '">' + (rv.status === 'open' ? 'Close review' : 'Reopen') + '</button> ' +
+      (rv.created_by_slip === me.board_slip || amAdmin ? '<button type="button" class="btn-sm btn-danger" data-br-del="' + i + '">Delete</button>' : '') + '</div>';
+    h += '<div class="member-login-note" id="brN-' + rv.id + '"' + (brOpen[rv.id] ? '' : ' hidden') + '>' + D.esc(brOpen[rv.id] || '') + '</div>';
+    h += '<form class="member-form board-upload" id="brEdit-' + rv.id + '" hidden></form></div>';
+    return h;
+  }
+
+  // The add / edit form. rv is null for a new document.
+  function formHtml(rv) {
+    var k = rv ? rv.id : 'new', chosen = {};
+    if (rv) (brPeople[rv.id] || []).forEach(function (p) { if (p.slip) chosen[p.slip] = true; });
+    var rem = rv ? (rv.reminders || []) : [{ n: 3, unit: 'days' }, { n: 1, unit: 'days' }];
+    return '<div class="signup-grid">' +
+      '<label class="full">Title<input type="text" name="title" maxlength="200" required value="' + D.esc(rv ? rv.title : '') + '"></label>' +
+      '<label class="full">Note to reviewers (optional)<textarea name="message" maxlength="4000" rows="3">' + D.esc(rv ? rv.message : '') + '</textarea></label>' +
+      '<label>Due date<input type="date" name="due_date" value="' + D.esc(rv && rv.due_date || '') + '"></label>' +
+      '<label>Due time (Eastern)<input type="time" name="due_time" value="' + D.esc(rv ? String(rv.due_time || '17:00').slice(0, 5) : '17:00') + '"></label>' +
+      '<div class="full"><strong style="color:var(--navy);font-size:.86rem">Who needs to review it</strong><div class="br-who">' +
+      brBoard.map(function (b) {
+        return '<label><input type="checkbox" name="who" value="' + D.esc(b.slip) + '"' + (rv ? (chosen[b.slip] ? ' checked' : '') : ' checked') + '> ' + D.esc(b.name || b.slip) + '</label>';
+      }).join('') + '</div></div>' +
+      '<div class="full"><strong style="color:var(--navy);font-size:.86rem">Reminder emails (to reviewers who haven&rsquo;t responded)</strong><div class="br-rems">' +
+      rem.map(remRow).join('') + '</div><button type="button" class="btn-sm" data-br-addrem>+ Add a reminder</button></div>' +
+      '<label class="full">' + (rv ? 'Replace the file (optional)' : 'File (PDF, Word, Excel, PowerPoint or image; up to 25 MB)') +
+      '<input type="file" name="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.jpg,.jpeg,.png,.gif,.webp"' + (rv ? '' : ' required') + '></label>' +
+      '</div><div class="member-login-error" data-br-err hidden></div>' +
+      '<div class="portal-actions" style="margin-top:4px"><button type="submit" class="btn btn-gold" data-br-save>' + (rv ? 'Save Changes' : 'Upload &amp; Email Reviewers') + '</button>' +
+      (rv ? ' <button type="button" class="btn btn-outline" data-br-cancel="' + k + '">Cancel</button>' : '') + '</div>';
+  }
+  function remRow(r) {
+    return '<div class="br-rem-row"><input type="number" min="0" max="365" name="rem_n" value="' + (r ? r.n : 1) + '">' +
+      '<select name="rem_unit"><option value="days"' + (r && r.unit === 'hours' ? '' : ' selected') + '>days</option><option value="hours"' + (r && r.unit === 'hours' ? ' selected' : '') + '>hours</option></select>' +
+      '<span class="note">before it&rsquo;s due</span> <button type="button" class="btn-sm btn-danger" data-br-delrem>Remove</button></div>';
+  }
+  function readForm(f) {
+    var who = [].slice.call(f.querySelectorAll('[name=who]:checked')).map(function (c) { return c.value; });
+    var ns = f.querySelectorAll('[name=rem_n]'), us = f.querySelectorAll('[name=rem_unit]'), rem = [], seen = {};
+    for (var j = 0; j < ns.length; j++) {
+      var n = parseInt(ns[j].value, 10);
+      if (isNaN(n) || n < 0 || n > 365) continue;
+      var key = n + us[j].value;
+      if (!seen[key]) { seen[key] = 1; rem.push({ n: n, unit: us[j].value }); }
+    }
+    rem.sort(function (a, b) { return (b.n * (b.unit === 'days' ? 24 : 1)) - (a.n * (a.unit === 'days' ? 24 : 1)); });
+    return {
+      title: f.title.value.trim(), message: f.message.value.trim(), due_date: f.due_date.value || null,
+      due_time: f.due_time.value || '17:00', who: who, reminders: rem, file: f.file.files[0] || null
+    };
+  }
+
+  function saveReview(f, rv) {
+    var err = f.querySelector('[data-br-err]'), btn = f.querySelector('[data-br-save]'), v = readForm(f), oldPath = null, path = null;
+    if (!v.title) return showErr(err, 'Please enter a title.');
+    if (!rv && !v.file) return showErr(err, 'Please choose a file.');
+    if (v.file && v.file.size > 25 * 1024 * 1024) return showErr(err, 'That file is larger than 25 MB.');
+    if (!v.who.length) return showErr(err, 'Choose at least one board member to review it.');
+    if (v.reminders.length && !v.due_date) return showErr(err, 'Reminders need a due date. Add one, or remove the reminders.');
+    showErr(err, '');
+    var label = btn.textContent;
+    btn.disabled = true; btn.textContent = v.file ? 'Uploading…' : 'Saving…';
+    var step = Promise.resolve(), id = rv ? rv.id : null;
+    if (v.file) {
+      path = 'board-reviews/' + new Date().getFullYear() + '/' + Date.now() + '-' + safeName(v.file.name);
+      step = sb.storage.from('marina-docs').upload(path, v.file, { contentType: v.file.type || 'application/octet-stream', upsert: false }).then(function (r) {
+        if (r.error) throw new Error(/mime/i.test(r.error.message) ? 'That file type is not allowed.' : r.error.message);
+      });
+    }
+    var row = { title: v.title, message: v.message, due_date: v.due_date, due_time: v.due_time, reminders: v.reminders, updated_at: new Date().toISOString() };
+    if (v.file) { row.storage_path = path; row.file_name = v.file.name; row.mime_type = v.file.type || ''; row.size_bytes = v.file.size; }
+    step.then(function () {
+      if (rv) { oldPath = v.file ? rv.storage_path : null; return sb.from('doc_reviews').update(row).eq('id', rv.id).select('id').single(); }
+      var myName = (brBoard.filter(function (b) { return b.slip === me.board_slip; })[0] || {}).name || me.board_slip;
+      row.board = true; row.created_by = myName; row.created_by_slip = me.board_slip;
+      return sb.from('doc_reviews').insert(row).select('id').single();
+    }).then(function (r) {
+      if (r.error) { if (path) sb.storage.from('marina-docs').remove([path]); path = null; throw new Error(r.error.message); }
+      id = r.data.id;
+      if (oldPath) sb.storage.from('marina-docs').remove([oldPath]);
+      btn.textContent = 'Emailing reviewers…';
+      return callFn('review', { action: 'board_sync', review_id: id, slips: v.who }).then(function (x) {
+        var bits = [];
+        if (x.added) bits.push(x.added + ' reviewer' + (x.added === 1 ? '' : 's') + ' emailed.');
+        if (x.removed) bits.push(x.removed + ' removed from the list.');
+        if (x.failed) bits.push(x.failed + ' email' + (x.failed === 1 ? '' : 's') + ' could not be sent; use Email again.');
+        if (x.noEmail && x.noEmail.length) bits.push('No email address on file for ' + x.noEmail.join(', ') + '.');
+        brOpen[id] = bits.join(' ') || 'Saved.';
+      }, function (ex) { brOpen[id] = 'Saved, but the reviewer emails were not sent: ' + ex.message; });
+    }).then(function () {
+      if (!rv) { $('brForm').innerHTML = formHtml(null); $('brAddBox').open = false; }
+      return loadReviews();
+    }).then(function () {
+      var c = $('br-' + id); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }).catch(function (ex) {
+      showErr(err, ex.message); btn.disabled = false; btn.textContent = label;
+    });
+  }
+
+  function setupReviews() {
+    Promise.all([sb.rpc('board_members'), sb.rpc('is_admin')]).then(function (res) {
+      brBoard = res[0].data || [];
+      amAdmin = !!res[1].data;
+      $('brForm').innerHTML = formHtml(null);
+      loadReviews();
+    });
+    $('brForm').addEventListener('submit', function (e) { e.preventDefault(); saveReview($('brForm'), null); });
+    $('brList').addEventListener('submit', function (e) {
+      var f = e.target.closest('form[id^="brEdit-"]'); if (!f) return;
+      e.preventDefault();
+      var rv = brReviews.filter(function (x) { return 'brEdit-' + x.id === f.id; })[0];
+      if (rv) saveReview(f, rv);
+    });
+    document.addEventListener('click', function (e) {
+      var t = e.target;
+      if (t.closest('[data-br-addrem]')) { t.closest('form').querySelector('.br-rems').insertAdjacentHTML('beforeend', remRow(null)); return; }
+      if (t.closest('[data-br-delrem]')) { t.closest('.br-rem-row').remove(); return; }
+      var b;
+      if ((b = t.closest('[data-br-open]'))) {
+        var o = brReviews[+b.getAttribute('data-br-open')];
+        D.openDocument(sb, o.storage_path, o.file_name, { id: o.id, title: o.title, category: 'board-review' });
+        sb.rpc('board_review_viewed', { p_review_id: o.id }).then(function () {});
+        return;
+      }
+      if ((b = t.closest('[data-br-resp]'))) {
+        var x = brReviews[+b.getAttribute('data-br')], dec = b.getAttribute('data-br-resp'), errEl = $('brE-' + x.id);
+        var c = $('brC-' + x.id).value.trim();
+        if (dec !== 'approved' && !c) return showErr(errEl, 'Please add a comment first.');
+        b.disabled = true;
+        sb.rpc('board_review_respond', { p_review_id: x.id, p_decision: dec, p_comment: c }).then(function (r) {
+          b.disabled = false;
+          if (r.error) return showErr(errEl, r.error.message);
+          brOpen[x.id] = 'Your response was saved.';
+          loadReviews();
+        });
+        return;
+      }
+      if ((b = t.closest('[data-br-resend]'))) {
+        b.disabled = true; b.textContent = 'Sending…';
+        callFn('review', { action: 'resend', reviewer_id: b.getAttribute('data-br-resend') }).then(function () { b.textContent = 'Sent'; loadReviews(); },
+          function (ex) { b.disabled = false; b.textContent = 'Email again'; alert(ex.message); });
+        return;
+      }
+      if ((b = t.closest('[data-br-edit]'))) {
+        var ed = brReviews[+b.getAttribute('data-br-edit')], f = $('brEdit-' + ed.id);
+        f.innerHTML = formHtml(ed); f.hidden = false; return;
+      }
+      if ((b = t.closest('[data-br-cancel]'))) { var cf = $('brEdit-' + b.getAttribute('data-br-cancel')); cf.hidden = true; cf.innerHTML = ''; return; }
+      if ((b = t.closest('[data-br-toggle]'))) {
+        var tg = brReviews[+b.getAttribute('data-br-toggle')];
+        sb.from('doc_reviews').update({ status: tg.status === 'open' ? 'closed' : 'open', updated_at: new Date().toISOString() }).eq('id', tg.id)
+          .then(function (r) { if (r.error) alert(r.error.message); loadReviews(); });
+        return;
+      }
+      if ((b = t.closest('[data-br-del]'))) {
+        var dl = brReviews[+b.getAttribute('data-br-del')];
+        if (!confirm('Delete "' + dl.title + '" and all of its review responses? This cannot be undone.')) return;
+        sb.from('doc_reviews').delete().eq('id', dl.id).select('id').then(function (r) {
+          if (r.error || !(r.data || []).length) { alert(r.error ? r.error.message : 'Only the person who added it, or an admin, can delete it.'); return; }
+          sb.storage.from('marina-docs').remove([dl.storage_path]);
+          loadReviews();
+        });
+      }
+    });
+  }
+
+  /* ---------- agents ---------- */
+  // Each agent is a Claude scheduled task that wakes at :01 every hour from 7 AM to 8 PM Eastern,
+  // reads its row here, and does its work only when it is on and that hour and day are ticked.
+  var agents = [], agRecips = {}, agRuns = {};
+  var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], HOURS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+
+  function loadAgents() {
+    return Promise.all([
+      sb.from('agents').select('*').order('name'),
+      sb.from('agent_recipients').select('*').order('created_at'),
+      sb.from('agent_runs').select('*').order('ran_at', { ascending: false }).limit(60)
+    ]).then(function (res) {
+      if (res[0].error) { $('agList').innerHTML = '<p class="member-login-error">' + D.esc(res[0].error.message) + '</p>'; return; }
+      agents = res[0].data || []; agRecips = {}; agRuns = {};
+      (res[1].data || []).forEach(function (r) { (agRecips[r.agent_id] = agRecips[r.agent_id] || []).push(r); });
+      (res[2].data || []).forEach(function (r) { (agRuns[r.agent_id] = agRuns[r.agent_id] || []).push(r); });
+      $('agList').innerHTML = agents.length ? agents.map(agentCard).join('') : '<p class="note">No agents are set up yet.</p>';
+    });
+  }
+  function recipRow(r) {
+    r = r || { id: '', name: '', email: '', kind: 'to' };
+    return '<tr data-rid="' + D.esc(r.id) + '"><td><input type="text" name="rname" maxlength="120" value="' + D.esc(r.name) + '" placeholder="Name (optional)"></td>' +
+      '<td><input type="email" name="remail" maxlength="200" value="' + D.esc(r.email) + '" placeholder="name@example.com"></td>' +
+      '<td><select name="rkind">' + ['to', 'cc', 'bcc'].map(function (k) { return '<option value="' + k + '"' + (r.kind === k ? ' selected' : '') + '>' + k.toUpperCase() + '</option>'; }).join('') + '</select></td>' +
+      '<td><button type="button" class="btn-sm btn-danger" data-ag-delrow>Remove</button></td></tr>';
+  }
+  function agentCard(a, i) {
+    var runs = agRuns[a.id] || [], last = runs[0];
+    var times = (a.run_hours || []).slice().sort(function (x, y) { return x - y; }).map(hourLabel).join(', ');
+    var h = '<form class="br-card member-form" data-ag="' + i + '"><div class="br-head"><h4>' + D.esc(a.name) + '</h4>' +
+      '<span class="badge ' + (a.enabled ? 'badge-social">On' : 'badge-notice">Off') + '</span></div>' +
+      '<p class="note" style="margin:6px 0">' + D.esc(a.description) + '</p>' +
+      '<p class="note" style="margin:0 0 8px">' + (a.enabled && times ? 'Runs at ' + D.esc(times) + ' Eastern.' : 'Not running.') +
+      ' Last run: ' + (last ? D.esc(fmtDate(last.ran_at)) + ' (' + (last.sent ? last.matched + ' message' + (last.matched === 1 ? '' : 's') + ' found, alert sent' : 'nothing new') + ')' : 'none recorded yet') + '</p>' +
+      '<label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="enabled"' + (a.enabled ? ' checked' : '') + '> Agent is on</label>' +
+      '<div style="margin-top:10px"><strong style="color:var(--navy);font-size:.86rem">Days</strong><div class="ag-days">' +
+      DAYS.map(function (d, n) { return '<label><input type="checkbox" name="day" value="' + n + '"' + ((a.run_days || []).indexOf(n) !== -1 ? ' checked' : '') + '> ' + d + '</label>'; }).join('') + '</div></div>' +
+      '<div style="margin-top:6px"><strong style="color:var(--navy);font-size:.86rem">Check times (Eastern)</strong><div class="ag-hours">' +
+      HOURS.map(function (hr) { return '<label><input type="checkbox" name="hour" value="' + hr + '"' + ((a.run_hours || []).indexOf(hr) !== -1 ? ' checked' : '') + '> ' + hourLabel(hr) + '</label>'; }).join('') + '</div></div>' +
+      '<div style="margin-top:10px"><strong style="color:var(--navy);font-size:.86rem">Who gets the alert email</strong>' +
+      '<div class="admin-table-wrap"><table class="admin-table ag-recips"><thead><tr><th>Name</th><th>Email</th><th>Send as</th><th></th></tr></thead><tbody>' +
+      (agRecips[a.id] || []).map(recipRow).join('') + '</tbody></table></div>' +
+      '<button type="button" class="btn-sm" data-ag-addrow>+ Add a person</button></div>' +
+      '<div class="member-login-error" data-ag-err hidden></div><div class="member-login-note" data-ag-ok hidden></div>' +
+      '<div class="portal-actions" style="margin-top:8px"><button type="submit" class="btn btn-gold" data-ag-save>Save Changes</button></div>';
+    if (runs.length) {
+      h += '<details class="doc-year" style="margin-top:10px"><summary>Recent runs</summary><ul class="doc-list">' + runs.slice(0, 15).map(function (r) {
+        return '<li>' + D.esc(fmtDate(r.ran_at)) + ' &middot; ' + (r.sent ? r.matched + ' found, alert sent' : 'nothing new') + (r.note ? '<div class="note">' + D.esc(r.note) + '</div>' : '') + '</li>';
+      }).join('') + '</ul></details>';
+    }
+    return h + '</form>';
+  }
+  function saveAgent(f) {
+    var a = agents[+f.getAttribute('data-ag')], err = f.querySelector('[data-ag-err]'), ok = f.querySelector('[data-ag-ok]'), btn = f.querySelector('[data-ag-save]');
+    ok.hidden = true;
+    var hours = [].slice.call(f.querySelectorAll('[name=hour]:checked')).map(function (c) { return +c.value; });
+    var days = [].slice.call(f.querySelectorAll('[name=day]:checked')).map(function (c) { return +c.value; });
+    var rows = [].slice.call(f.querySelectorAll('tbody tr')).map(function (tr) {
+      return { id: tr.getAttribute('data-rid'), name: tr.querySelector('[name=rname]').value.trim(), email: tr.querySelector('[name=remail]').value.trim(), kind: tr.querySelector('[name=rkind]').value };
+    }).filter(function (r) { return r.email || r.name; });
+    var bad = rows.filter(function (r) { return !/^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test(r.email); });
+    if (bad.length) return showErr(err, 'Please fix this email address: ' + (bad[0].email || '(blank)'));
+    var seen = {}, dup = rows.filter(function (r) { var k = r.email.toLowerCase(); if (seen[k]) return true; seen[k] = 1; return false; });
+    if (dup.length) return showErr(err, dup[0].email + ' is listed twice.');
+    var enabled = f.enabled.checked;
+    if (enabled && !rows.some(function (r) { return r.kind === 'to'; })) return showErr(err, 'Add at least one person in the To line, or turn the agent off.');
+    if (enabled && (!hours.length || !days.length)) return showErr(err, 'Tick at least one day and one check time, or turn the agent off.');
+    showErr(err, '');
+    btn.disabled = true; btn.textContent = 'Saving…';
+    var keep = {}, before = agRecips[a.id] || [];
+    rows.forEach(function (r) { if (r.id) keep[r.id] = 1; });
+    var gone = before.filter(function (r) { return !keep[r.id]; }).map(function (r) { return r.id; });
+    var changed = rows.filter(function (r) {
+      var o = before.filter(function (x) { return x.id === r.id; })[0];
+      return r.id && o && (o.name !== r.name || o.email !== r.email || o.kind !== r.kind);
+    });
+    var added = rows.filter(function (r) { return !r.id; });
+    sb.from('agents').update({ enabled: enabled, run_hours: hours, run_days: days, updated_at: new Date().toISOString(), updated_by: me.board_slip }).eq('id', a.id).then(function (r) {
+      if (r.error) throw new Error(r.error.message);
+      return gone.length ? sb.from('agent_recipients').delete().in('id', gone) : { error: null };
+    }).then(function (r) {
+      if (r.error) throw new Error(r.error.message);
+      return Promise.all(changed.map(function (c) { return sb.from('agent_recipients').update({ name: c.name, email: c.email, kind: c.kind }).eq('id', c.id); }));
+    }).then(function (res) {
+      res.forEach(function (r) { if (r.error) throw new Error(r.error.message); });
+      return added.length ? sb.from('agent_recipients').insert(added.map(function (n) { return { agent_id: a.id, name: n.name, email: n.email, kind: n.kind }; })) : { error: null };
+    }).then(function (r) {
+      if (r.error) throw new Error(/unique|duplicate/i.test(r.error.message) ? 'One of those email addresses is already on the list.' : r.error.message);
+      MemberAuth.track && MemberAuth.track('agent_settings', { type: 'agent', id: a.id, label: a.name });
+      return loadAgents();
+    }).then(function () {
+      var nf = document.querySelector('form[data-ag="' + agents.indexOf(agents.filter(function (x) { return x.id === a.id; })[0]) + '"]');
+      if (nf) { var n = nf.querySelector('[data-ag-ok]'); n.textContent = 'Saved. The agent uses these settings from its next run.'; n.hidden = false; }
+    }).catch(function (ex) {
+      showErr(err, ex.message + ' Some changes may not have been saved; reload the page to check.'); btn.disabled = false; btn.textContent = 'Save Changes';
+    });
+  }
+  function setupAgents() {
+    loadAgents();
+    $('agList').addEventListener('submit', function (e) { var f = e.target.closest('form[data-ag]'); if (!f) return; e.preventDefault(); saveAgent(f); });
+    $('agList').addEventListener('click', function (e) {
+      if (e.target.closest('[data-ag-addrow]')) { e.target.closest('form').querySelector('tbody').insertAdjacentHTML('beforeend', recipRow(null)); return; }
+      if (e.target.closest('[data-ag-delrow]')) e.target.closest('tr').remove();
     });
   }
 })();
