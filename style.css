@@ -2352,3 +2352,29 @@ html[data-buttons="square"] { --btn-radius: 3px; }
 .mt-steps code { background: #eef1f4; padding: 2px 6px; border-radius: 4px; font-size: .85rem; word-break: break-all; }
 @media (max-width: 700px) { .mt-acts { text-align: left; white-space: normal; } }
 .up-label { color: var(--navy); font-size: .86rem; }
+
+/* Board page on phones: tabs share the row, cards use the full screen, tables stack */
+@media (max-width: 640px) {
+  .board-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .board-tabs .board-tab { padding: 10px 6px; font-size: .85rem; text-align: center; justify-content: center; }
+  .br-card { padding: 12px; }
+  .br-head { flex-direction: column; gap: 4px; }
+  .ag-hours { grid-template-columns: repeat(2, 1fr); }
+  .ag-days { gap: 8px 12px; }
+  .br-who { flex-direction: column; gap: 10px; }
+  .br-rem-row select, .br-rem-row input[type=text] { flex: 1 1 140px; }
+  .br-rem-row #upFolder { min-width: 0 !important; width: 100%; }
+  .br-rem-row #upNewFolder { width: 100% !important; }
+  .row-actions .btn-sm { margin: 3px 0; }
+  .wide-form input, .wide-form select, .wide-form textarea { font-size: 16px; }   /* stops phones zooming in */
+  /* Agent recipients and reviewer lists: one card per row instead of a wide table */
+  .ag-recips thead, .br-card .admin-table thead { display: none; }
+  .ag-recips, .ag-recips tbody, .ag-recips tr, .ag-recips td,
+  .br-card .admin-table, .br-card .admin-table tbody, .br-card .admin-table tr, .br-card .admin-table td { display: block; width: 100% !important; }
+  .ag-recips tr, .br-card .admin-table tr { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 0 0 8px; box-sizing: border-box; }
+  .ag-recips td, .br-card .admin-table td { border: 0; padding: 4px 0; }
+  .br-card .admin-table:not(.ag-recips) td:nth-child(2)::before { content: "Emailed: "; color: var(--muted); }
+  .br-card .admin-table:not(.ag-recips) td:nth-child(3)::before { content: "Opened: "; color: var(--muted); }
+  .br-card .admin-table td:empty { display: none; }
+  .ag-recips td:nth-child(3) select { width: 100%; }
+}
