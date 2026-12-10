@@ -3013,7 +3013,6 @@
       (noAddr ? ' · <span class="warn">' + noAddr + ' without an address</span>' : '') + '</p>' +
       '<table><thead><tr><th style="width:4%">#</th><th style="width:30%">Member</th><th style="width:44%">Address</th><th style="width:7%">Votes</th><th style="width:15%">Slip(s)</th></tr></thead><tbody>' + rows +
       '</tbody><tfoot><tr><td></td><td>Total</td><td>' + list.length + ' members</td><td class="v">' + votes + '</td><td></td></tr></tfoot></table>' +
-      '<div class="sig">Secretary<span></span>Date<span style="width:140px"></span></div>' +
       '<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>';
     var win = window.open('', '_blank');
     if (!win) { alert('Your browser blocked the print window. Allow pop-ups for this site and try again.'); return; }
