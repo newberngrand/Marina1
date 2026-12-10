@@ -835,6 +835,10 @@
       DAYS.map(function (d, n) { return '<label><input type="checkbox" name="day" value="' + n + '"' + ((a.run_days || []).indexOf(n) !== -1 ? ' checked' : '') + '> ' + d + '</label>'; }).join('') + '</div></div>' +
       '<div style="margin-top:6px"><strong style="color:var(--navy);font-size:.86rem">Check times (Eastern)</strong><div class="ag-hours">' +
       HOURS.map(function (hr) { return '<label><input type="checkbox" name="hour" value="' + hr + '"' + ((a.run_hours || []).indexOf(hr) !== -1 ? ' checked' : '') + '> ' + hourLabel(hr) + '</label>'; }).join('') + '</div></div>' +
+      '<div class="ag-email"><strong style="color:var(--navy);font-size:.86rem">Alert email</strong>' +
+      '<label>Subject<input type="text" name="subject" maxlength="200" value="' + D.esc(a.email_subject || '') + '"></label>' +
+      '<label>Message (the list of emails found goes below it)<textarea name="body" maxlength="4000" rows="3">' + D.esc(a.email_body || '') + '</textarea></label>' +
+      '<div class="note">Write {count} where you want the number of emails found.</div></div>' +
       '<div style="margin-top:10px"><strong style="color:var(--navy);font-size:.86rem">Who gets the alert email</strong>' +
       '<div class="admin-table-wrap"><table class="admin-table ag-recips"><thead><tr><th>Name</th><th>Email</th><th>Send as</th><th></th></tr></thead><tbody>' +
       (agRecips[a.id] || []).map(recipRow).join('') + '</tbody></table></div>' +
@@ -860,7 +864,8 @@
     if (bad.length) return showErr(err, 'Please fix this email address: ' + (bad[0].email || '(blank)'));
     var seen = {}, dup = rows.filter(function (r) { var k = r.email.toLowerCase(); if (seen[k]) return true; seen[k] = 1; return false; });
     if (dup.length) return showErr(err, dup[0].email + ' is listed twice.');
-    var enabled = f.enabled.checked;
+    var enabled = f.enabled.checked, subject = f.subject.value.trim(), body = f.body.value.trim();
+    if (!subject) return showErr(err, 'Please enter a subject for the alert email.');
     if (enabled && !rows.some(function (r) { return r.kind === 'to'; })) return showErr(err, 'Add at least one person in the To line, or turn the agent off.');
     if (enabled && (!hours.length || !days.length)) return showErr(err, 'Tick at least one day and one check time, or turn the agent off.');
     showErr(err, '');
@@ -873,7 +878,7 @@
       return r.id && o && (o.name !== r.name || o.email !== r.email || o.kind !== r.kind);
     });
     var added = rows.filter(function (r) { return !r.id; });
-    sb.from('agents').update({ enabled: enabled, run_hours: hours, run_days: days, updated_at: new Date().toISOString(), updated_by: me.board_slip }).eq('id', a.id).then(function (r) {
+    sb.from('agents').update({ enabled: enabled, run_hours: hours, run_days: days, email_subject: subject, email_body: body, updated_at: new Date().toISOString(), updated_by: me.board_slip }).eq('id', a.id).then(function (r) {
       if (r.error) throw new Error(r.error.message);
       return gone.length ? sb.from('agent_recipients').delete().in('id', gone) : { error: null };
     }).then(function (r) {
