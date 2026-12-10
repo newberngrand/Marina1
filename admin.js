@@ -2285,6 +2285,7 @@
       mt.settings = r[1].data || {};
       fillSchedule();
       renderDrive();
+      renderBackups();   // the Drive column depends on whether Drive is connected
       renderStats();
     }).catch(function (e) { mtAlert(e.message || 'Could not load the backups.', true); });
   }
