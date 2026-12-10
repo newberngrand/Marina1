@@ -51,7 +51,7 @@
       var st = (r && r.data) || {}, n = st.pending || 0;
       if (!st.is_board) return;
       $('boardTab').innerHTML = 'Board<span class="board-count"' + (n ? '' : ' hidden') + '>' + n + '</span>';
-      $('boardTab').title = n ? n + ' set' + (n > 1 ? 's' : '') + ' of minutes waiting for your approval' : 'Review and approve meeting minutes';
+      $('boardTab').title = n ? n + ' item' + (n > 1 ? 's' : '') + ' waiting for your review (' + (st.minutes_pending || 0) + ' minutes, ' + (st.docs_pending || 0) + ' documents)' : 'Board documents, minutes and agents';
       $('boardTab').hidden = false;
     });
     // Gallery uploads from members waiting for review: a count like the Board tab's.

@@ -70,12 +70,14 @@
       if (!st.is_board) return;
       var bl = $('portalBoardLink');
       bl.innerHTML = 'Board<span class="board-count"' + (n ? '' : ' hidden') + '>' + n + '</span>';
-      bl.title = n ? n + ' set' + (n > 1 ? 's' : '') + ' of minutes waiting for your approval' : 'Board of Directors: minutes and approvals';
+      bl.title = n ? n + ' item' + (n > 1 ? 's' : '') + ' waiting for your review' : 'Board of Directors: documents, minutes and agents';
       bl.hidden = false;
       if (!n || document.getElementById('boardAlert')) return;
-      $('portalMember').insertAdjacentHTML('afterbegin', '<div class="board-alert" id="boardAlert">Board of Directors: <strong>' + n +
-        ' set' + (n > 1 ? 's' : '') + ' of meeting minutes</strong> ' + (n > 1 ? 'are' : 'is') + ' waiting for your approval. ' +
-        '<a href="board.html">Review now &rarr;</a></div>');
+      var mn = st.minutes_pending || 0, dn = st.docs_pending || 0, parts = [];
+      if (dn) parts.push('<a href="board.html#documents"><strong>' + dn + ' document' + (dn > 1 ? 's' : '') + '</strong></a>');
+      if (mn) parts.push('<a href="board.html#minutes"><strong>' + mn + ' set' + (mn > 1 ? 's' : '') + ' of meeting minutes</strong></a>');
+      $('portalMember').insertAdjacentHTML('afterbegin', '<div class="board-alert" id="boardAlert">Board of Directors: ' + parts.join(' and ') +
+        ' waiting for your review.</div>');
     });
     var shared = !m.is_admin && m.member_class && m.member_class !== 'certificated';
     if (shared) {

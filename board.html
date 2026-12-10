@@ -6,8 +6,8 @@
 <title>Board | New Bern Grand Marina</title>
 <meta name="description" content="Board of Directors: review and approve meeting minutes.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=202612101029">
-<script src="site-look.js?v=202612101029"></script>
+<link rel="stylesheet" href="style.css?v=202612101046">
+<script src="site-look.js?v=202612101046"></script>
 </head>
 <body data-member-portal>
 
@@ -58,10 +58,10 @@
   <div class="container">
     <div id="boardStatus" class="portal-card"><p class="note" style="margin:0">Loading&hellip;</p></div>
     <div id="boardBody" hidden>
-      <div class="admin-tabs board-tabs" role="tablist">
-        <button type="button" class="admin-tab" data-btab="documents" role="tab">Documents <span class="doc-count" id="docTabCount" hidden></span></button>
-        <button type="button" class="admin-tab" data-btab="minutes" role="tab">Minutes <span class="board-count" hidden></span></button>
-        <button type="button" class="admin-tab" data-btab="agents" role="tab">Agents</button>
+      <div class="portal-actions board-tabs" role="tablist">
+        <button type="button" class="btn btn-outline board-tab" data-btab="documents" role="tab">Documents<span class="board-count" id="docTabCount" hidden></span></button>
+        <button type="button" class="btn btn-outline board-tab" data-btab="minutes" role="tab">Minutes<span class="board-count" id="minTabCount" hidden></span></button>
+        <button type="button" class="btn btn-outline board-tab" data-btab="agents" role="tab">Agents</button>
       </div>
 
       <!-- DOCUMENTS -->
@@ -70,10 +70,7 @@
         <h3>Documents for board review</h3>
         <p class="note" style="margin:-4px 0 12px">Choose which board members need to review a document and by when. Each reviewer gets an email with a private link, and can also respond here. Reminder emails go only to reviewers who haven&rsquo;t responded yet.</p>
         <div id="brList"><p class="note">Loading&hellip;</p></div>
-        <details class="board-doc-add" id="brAddBox">
-          <summary class="btn btn-outline">+ Add a Document for Review</summary>
-          <form class="member-form board-upload" id="brForm"></form>
-        </details>
+        <div class="portal-actions"><a class="btn btn-gold" href="board-upload.html">+ Upload a Document for Review</a></div>
       </div>
       <div class="portal-card">
         <h3>Board Documents</h3>
@@ -212,9 +209,9 @@
   </a>
 </nav>
 <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
-<script src="member-login.js?v=202612101029"></script>
-<script src="member-data.js?v=202612101029"></script>
-<script src="minutes-tools.js?v=202612101029"></script>
-<script src="board.js?v=202612101029"></script>
+<script src="member-login.js?v=202612101046"></script>
+<script src="member-data.js?v=202612101046"></script>
+<script src="minutes-tools.js?v=202612101046"></script>
+<script src="board.js?v=202612101046"></script>
 </body>
 </html>
