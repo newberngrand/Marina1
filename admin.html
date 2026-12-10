@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin | New Bern Grand Marina</title>
 <meta name="robots" content="noindex, nofollow">
-<link rel="stylesheet" href="style.css?v=202612100855">
-<script src="site-look.js?v=202612100855"></script>
+<link rel="stylesheet" href="style.css?v=202612100925">
+<script src="site-look.js?v=202612100925"></script>
 </head>
 <body data-member-portal>
 
@@ -68,6 +68,7 @@
         <a class="admin-tab admin-tab-link" id="galReviewTab" href="gallery-review.html" title="Photos and videos sent by members">Gallery Review</a>
         <button type="button" class="admin-tab" data-tab="requests" role="tab" id="requestsTab">Help Requests</button>
         <button type="button" class="admin-tab" data-tab="settings" role="tab">Settings</button>
+        <button type="button" class="admin-tab" data-tab="maintenance" role="tab" id="mtTab">Maintenance</button>
         <button type="button" class="admin-tab" data-tab="help" role="tab">Help</button>
       </div>
 
@@ -120,6 +121,99 @@
           <button type="button" class="btn btn-gold" id="stSave">Save settings</button>
           <button type="button" class="btn-sm" id="stUndo">Undo changes</button>
           <span class="note" id="stMsg"></span>
+        </div>
+      </div>
+
+      <!-- MAINTENANCE -->
+      <div class="admin-panel" data-panel="maintenance" hidden>
+        <div class="admin-panel-head">
+          <h2>Maintenance</h2>
+          <button type="button" class="btn-sm" id="mtRefresh">Refresh</button>
+        </div>
+        <p class="note mt-alert" id="mtAlert" hidden></p>
+
+        <h3 class="mt-h">Backups</h3>
+        <p class="note" style="margin-top:0">A backup holds every database table (members, registry, votes, events, minutes, the Activity Log&hellip;), every uploaded file (documents, photos, videos) and the website&rsquo;s own files. Backups are kept in a private storage area only admins can open; download one now and then to keep on your computer.</p>
+        <div class="stat-grid" id="mtStats"><p class="note">Loading&hellip;</p></div>
+
+        <div class="portal-card mt-now">
+          <div class="mt-now-row">
+            <input type="text" id="mtNote" maxlength="200" placeholder="Optional note, e.g. Before the annual meeting" aria-label="Note for this backup">
+            <button type="button" class="btn btn-gold" id="mtStart">Back up now</button>
+          </div>
+          <div class="mt-progress" id="mtProgress" hidden>
+            <div class="vr-bar"><span id="mtBar" style="width:0"></span></div>
+            <span class="note" id="mtProgText"></span>
+          </div>
+          <p class="note" id="mtStartMsg" style="margin:6px 0 0"></p>
+        </div>
+
+        <div class="admin-table-wrap">
+          <table class="admin-table mt-table">
+            <thead><tr><th>Made (Eastern)</th><th>Type</th><th>Contents</th><th>Google Drive</th><th></th></tr></thead>
+            <tbody id="mtRows"><tr><td colspan="5" class="note">Loading&hellip;</td></tr></tbody>
+          </table>
+        </div>
+        <p class="note">The newest backups are kept automatically (how many is set below). Press <strong>Keep</strong> on one to keep it for good, for example the one made before a big change. <strong>Download</strong> saves the whole backup as one .zip file.</p>
+
+        <form class="portal-card admin-form st-section" id="mtSchedule">
+          <h3>Scheduled backups</h3>
+          <label class="check mt-check"><input type="checkbox" id="mtEnabled"> Make backups automatically</label>
+          <div class="mt-grid">
+            <label>How often
+              <select id="mtFreq"><option value="weekly">Every week</option><option value="daily">Every day</option></select>
+            </label>
+            <label id="mtDayWrap">Day
+              <select id="mtDay">
+                <option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option>
+                <option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option>
+              </select>
+            </label>
+            <label>Time (Eastern)
+              <select id="mtHour"></select>
+            </label>
+            <label>Backups to keep here
+              <input type="number" id="mtKeep" min="1" max="60" step="1">
+            </label>
+            <label>Backups to keep in Google Drive
+              <input type="number" id="mtDriveKeep" min="1" max="520" step="1">
+            </label>
+          </div>
+          <label>Email if a backup fails
+            <input type="text" id="mtNotify" maxlength="500" placeholder="e.g. you@example.com (separate several with commas)" autocomplete="off" spellcheck="false">
+          </label>
+          <p class="note" id="mtSpace" style="margin:8px 0 0"></p>
+          <div class="portal-actions" style="margin-top:10px"><button type="submit" class="btn-sm btn-primary-sm">Save schedule</button> <span class="note" id="mtSchedMsg"></span></div>
+        </form>
+
+        <div class="portal-card st-section" id="mtDrive">
+          <h3>Copy to Google Drive</h3>
+          <p class="note" style="margin:0 0 10px">When connected, each new backup is also copied into a <strong>New Bern Grand Marina website backups</strong> folder in Google Drive, so a copy survives even if the Supabase account has a problem. The website can only see the files it puts there, nothing else in the Drive.</p>
+          <div id="mtDriveState"><p class="note">Loading&hellip;</p></div>
+          <details class="mt-setup" id="mtSetup">
+            <summary>One-time setup: Google Client ID and secret</summary>
+            <ol class="mt-steps">
+              <li>Sign in to <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a> with the Google account that should hold the backups. Create a project (any name, e.g. <em>Marina website backups</em>).</li>
+              <li>Open <strong>APIs &amp; Services &rarr; Library</strong>, search for <strong>Google Drive API</strong> and press <strong>Enable</strong>.</li>
+              <li>Open <strong>Google Auth Platform</strong> (or <strong>OAuth consent screen</strong>). App name <em>Marina website backups</em>, your email for support and contact. Audience: <strong>Internal</strong> if this is a Google Workspace account; otherwise <strong>External</strong>, then on the Audience page press <strong>Publish app</strong> (in &ldquo;Testing&rdquo; the connection stops after 7 days).</li>
+              <li>Open <strong>Clients &rarr; Create client</strong> (or <strong>Credentials &rarr; Create credentials &rarr; OAuth client ID</strong>). Type: <strong>Web application</strong>. Under <strong>Authorized redirect URIs</strong> add exactly:<br><code id="mtCallback"></code> <button type="button" class="btn-sm" id="mtCopyCb">Copy</button></li>
+              <li>Press <strong>Create</strong>, then paste the <strong>Client ID</strong> and <strong>Client secret</strong> here and press <strong>Save</strong>. Then press <strong>Connect Google Drive</strong> and sign in with the same Google account. (An &ldquo;unverified app&rdquo; warning is expected for your own app: choose <em>Advanced &rarr; Go to Marina website backups</em>.)</li>
+            </ol>
+            <form class="admin-form" id="mtClientForm">
+              <label>Client ID
+                <input type="text" id="mtClientId" autocomplete="off" spellcheck="false" placeholder="1234567890-abc.apps.googleusercontent.com">
+              </label>
+              <label>Client secret
+                <input type="password" id="mtClientSecret" autocomplete="new-password" spellcheck="false" placeholder="GOCSPX-&hellip;">
+              </label>
+              <div class="portal-actions"><button type="submit" class="btn-sm btn-primary-sm">Save</button> <span class="note" id="mtClientMsg"></span></div>
+            </form>
+          </details>
+        </div>
+
+        <div class="portal-card st-section">
+          <h3>Restoring from a backup</h3>
+          <p class="note" style="margin:0">Restoring replaces live information, so it is done carefully rather than with one button. Download the backup you need (or open it in Google Drive) and ask Claude, or whoever looks after the website, to put back what is needed: one member&rsquo;s record, one table, some deleted files, or everything. Each backup&rsquo;s <em>README.txt</em> explains what is inside. Passwords are never in a backup; after a full rebuild, members would use <em>Forgot password</em>.</p>
         </div>
       </div>
 
@@ -907,9 +1001,9 @@
 </footer>
 
 <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
-<script src="member-login.js?v=202612100855"></script>
-<script src="member-data.js?v=202612100855"></script>
-<script src="video-utils.js?v=202612100855"></script>
-<script src="admin.js?v=202612100855"></script>
+<script src="member-login.js?v=202612100925"></script>
+<script src="member-data.js?v=202612100925"></script>
+<script src="video-utils.js?v=202612100925"></script>
+<script src="admin.js?v=202612100925"></script>
 </body>
 </html>

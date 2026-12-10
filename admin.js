@@ -36,6 +36,7 @@
         setupRequests();
         setupDockMaster();
         setupSettings();
+        setupMaintenance();
       });
     }).catch(function (e) {
       $('adminLoading').textContent = e.message || 'Something went wrong.';
@@ -2208,6 +2209,362 @@
     }).catch(function (ex) { cell.innerHTML = '<p class="inactive">' + D.esc(ex.message || 'Could not load the list.') + '</p>'; });
   }
 
+  /* ---------- Maintenance: backups ---------- */
+  var FFLATE = 'https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js';
+  var MT_CALLBACK = 'https://afejychfqezorwyqfcsh.supabase.co/functions/v1/backup/oauth';
+  var FREE_STORAGE = 1024 * 1024 * 1024, FREE_DB = 500 * 1024 * 1024;
+  var mt = { overview: {}, settings: {}, rows: [], timer: null, busy: {} };
+
+  function callBackup(payload) {
+    return sb.functions.invoke('backup', { body: payload }).then(function (r) {
+      if (r.error) {
+        var ctx = r.error.context;
+        if (ctx && typeof ctx.json === 'function') {
+          return ctx.json().then(function (b) { throw new Error(b.error || r.error.message); }, function () { throw new Error(r.error.message); });
+        }
+        throw new Error(r.error.message);
+      }
+      if (r.data && r.data.error) throw new Error(r.data.error);
+      return r.data;
+    });
+  }
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1048576) return Math.max(1, Math.round(n / 1024)) + ' KB';
+    if (n < 1073741824) return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
+    return (n / 1073741824).toFixed(2) + ' GB';
+  }
+  function hourLabel(h) { return (h % 12 || 12) + ':00 ' + (h < 12 ? 'AM' : 'PM'); }
+  function agoText(iso) {
+    var d = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+    return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago';
+  }
+  function mtAlert(msg, bad) {
+    var el = $('mtAlert');
+    el.textContent = msg || '';
+    el.hidden = !msg;
+    el.classList.toggle('mt-alert-bad', !!bad);
+  }
+
+  function setupMaintenance() {
+    var h = '';
+    for (var i = 0; i < 24; i++) h += '<option value="' + i + '">' + hourLabel(i) + '</option>';
+    $('mtHour').innerHTML = h;
+    $('mtCallback').textContent = MT_CALLBACK;
+    document.querySelector('.admin-tab[data-tab="maintenance"]').addEventListener('click', loadMaintenance);
+    $('mtRefresh').addEventListener('click', loadMaintenance);
+    $('mtStart').addEventListener('click', startBackup);
+    $('mtSchedule').addEventListener('submit', saveSchedule);
+    $('mtFreq').addEventListener('change', function () { $('mtDayWrap').hidden = $('mtFreq').value === 'daily'; updateSpace(); });
+    $('mtKeep').addEventListener('input', updateSpace);
+    $('mtClientForm').addEventListener('submit', saveDriveClient);
+    $('mtCopyCb').addEventListener('click', function () {
+      navigator.clipboard.writeText(MT_CALLBACK).then(function () { $('mtCopyCb').textContent = 'Copied'; });
+    });
+    $('mtRows').addEventListener('click', backupRowAction);
+    $('mtDriveState').addEventListener('click', driveAction);
+    // Back from "Connect Google Drive" (Google sends the browser here with ?drive=... or ?drive_error=...).
+    var q = new URLSearchParams(location.search);
+    if (q.has('drive') || q.has('drive_error')) {
+      if (q.get('drive') === 'connected') mtAlert('Google Drive is connected. New backups will be copied there automatically.');
+      else mtAlert('Google Drive was not connected: ' + (q.get('drive_error') || 'unknown problem'), true);
+      try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+    }
+    if (!$('adminApp').querySelector('[data-panel="maintenance"]').hidden) loadMaintenance();
+  }
+
+  function loadMaintenance() {
+    return Promise.all([
+      sb.rpc('backup_overview'),
+      sb.from('backup_settings').select('*').eq('id', 1).single(),
+      loadBackups(true)
+    ]).then(function (r) {
+      if (r[0].error) throw r[0].error;
+      mt.overview = r[0].data || {};
+      mt.settings = r[1].data || {};
+      fillSchedule();
+      renderDrive();
+      renderStats();
+    }).catch(function (e) { mtAlert(e.message || 'Could not load the backups.', true); });
+  }
+
+  function loadBackups(quiet) {
+    clearTimeout(mt.timer);
+    return sb.from('backups')
+      .select('id, kind, status, created_at, finished_at, started_by_slip, note, keep, stored, task_total, files, table_count, row_count, file_count, size_bytes, error, drive_status, drive_folder_id, drive_done, drive_error')
+      .order('created_at', { ascending: false }).limit(200)
+      .then(function (r) {
+        if (r.error) throw r.error;
+        mt.rows = r.data || [];
+        renderBackups();
+        if (!quiet) renderStats();
+        // Keep the progress moving while something is unfinished and this tab is open.
+        var active = mt.rows.some(function (b) {
+          return b.status === 'queued' || b.status === 'running' || b.drive_status === 'pending' || b.drive_status === 'running';
+        });
+        if (active && !$('adminApp').querySelector('[data-panel="maintenance"]').hidden) {
+          mt.timer = setTimeout(function () { loadBackups(); }, 4000);
+        }
+      });
+  }
+
+  function renderStats() {
+    var o = mt.overview, s = mt.settings;
+    var last = mt.rows.filter(function (b) { return b.status === 'done'; })[0];
+    var buckets = o.buckets || {}, used = 0;
+    Object.keys(buckets).forEach(function (k) { used += Number(buckets[k]) || 0; });
+    function card(title, big, sub, warn) {
+      return '<div class="stat-card' + (warn ? ' mt-warn' : '') + '"><div class="stat-title">' + title + '</div><div class="stat-big">' + big + '</div><div class="stat-sub">' + sub + '</div></div>';
+    }
+    var stale = !last || (Date.now() - new Date(last.created_at).getTime()) > (s.frequency === 'daily' ? 3 : 15) * 86400000;
+    $('mtStats').innerHTML =
+      card('Last backup', last ? agoText(last.created_at) : 'None yet',
+        last ? D.esc(D.fmtWhen(last.created_at)) + ' &middot; ' + fmtBytes(last.size_bytes) : 'Press Back up now to make the first one.', stale) +
+      card('Next scheduled', s.enabled ? (o.next_run ? D.esc(new Date(o.next_run).toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' })) : '&mdash;') : 'Off',
+        s.enabled ? (o.next_run ? 'at ' + D.esc(new Date(o.next_run).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' })) + ' Eastern' : '') : 'Turn on Make backups automatically below.', !s.enabled) +
+      card('File storage', fmtBytes(used) + ' <small>of 1 GB</small>',
+        'Backups ' + fmtBytes(buckets.backups || 0) + ', site files ' + fmtBytes(used - (buckets.backups || 0)), used > FREE_STORAGE * 0.85) +
+      card('Database', fmtBytes(o.db_bytes) + ' <small>of 500 MB</small>', 'The free Supabase plan limits', o.db_bytes > FREE_DB * 0.85);
+    updateSpace();
+  }
+
+  function contentsCell(b) {
+    if (b.status === 'queued') return '<span class="note">Waiting to start&hellip;</span>';
+    if (b.status === 'running') {
+      var pct = b.task_total ? Math.min(99, Math.round(100 * (b.files || []).length / b.task_total)) : 0;
+      return '<div class="vr-bar"><span style="width:' + pct + '%"></span></div><span class="note">Working&hellip; ' + pct + '% (' + fmtBytes(b.size_bytes) + ' so far)' +
+        (b.error ? '<br>Retrying after: ' + D.esc(b.error) : '') + '</span>';
+    }
+    if (b.status === 'failed') return '<span class="inactive">Failed</span> <span class="note">' + D.esc(b.error || '') + '</span>';
+    var s = num(b.table_count) + ' tables, ' + num(b.row_count) + ' rows, ' + num(b.file_count) + ' files &middot; <strong>' + fmtBytes(b.size_bytes) + '</strong>';
+    if (!b.stored) s += '<br><span class="note">No longer kept here; the Google Drive copy remains.</span>';
+    return s;
+  }
+
+  function driveCell(b) {
+    var connected = !!mt.overview.drive_connected;
+    switch (b.drive_status) {
+      case 'pending': return '<span class="note">Waiting to copy&hellip;</span>';
+      case 'running': return '<span class="note">Copying ' + num(b.drive_done) + ' of ' + num((b.files || []).length) + ' files&hellip;</span>';
+      case 'done': return '<a href="https://drive.google.com/drive/folders/' + encodeURIComponent(b.drive_folder_id || '') + '" target="_blank" rel="noopener">Open in Drive &#8599;</a>';
+      case 'failed': return '<span class="inactive">Copy failed</span> <span class="note">' + D.esc(b.drive_error || '') + '</span>' +
+        (connected && b.stored ? ' <button type="button" class="btn-sm" data-act="drive" data-id="' + D.esc(b.id) + '">Try again</button>' : '');
+      case 'removed': return '<span class="note">Removed (older than the ones kept)</span>';
+    }
+    if (connected && b.status === 'done' && b.stored) return '<button type="button" class="btn-sm" data-act="drive" data-id="' + D.esc(b.id) + '">Copy to Drive</button>';
+    return '<span class="note">&mdash;</span>';
+  }
+
+  function renderBackups() {
+    if (!mt.rows.length) { $('mtRows').innerHTML = '<tr><td colspan="5" class="note">No backups yet.</td></tr>'; return; }
+    var running = mt.rows.filter(function (b) { return b.status === 'queued' || b.status === 'running'; })[0];
+    $('mtStart').disabled = !!running;
+    $('mtProgress').hidden = !running;
+    if (running) {
+      var pct = running.status === 'running' && running.task_total ? Math.min(99, Math.round(100 * (running.files || []).length / running.task_total)) : 0;
+      $('mtBar').style.width = pct + '%';
+      $('mtProgText').textContent = running.status === 'queued' ? 'Starting the backup…' : 'Backing up… ' + pct + '% (' + fmtBytes(running.size_bytes) + ' so far). You can leave this page; it carries on.';
+    }
+    $('mtRows').innerHTML = mt.rows.map(function (b) {
+      var id = D.esc(b.id), busy = mt.busy[b.id];
+      var type = b.kind === 'manual' ? 'By hand' + (b.started_by_slip ? ' <span class="note">(slip ' + D.esc(b.started_by_slip) + ')</span>' : '') : 'Scheduled';
+      if (b.note) type += '<div class="note">' + D.esc(b.note) + '</div>';
+      var acts = [];
+      if (b.status === 'done' && b.stored) acts.push('<button type="button" class="btn-sm" data-act="download" data-id="' + id + '"' + (busy ? ' disabled' : '') + '>' + (busy || 'Download') + '</button>');
+      if (b.status === 'done') acts.push('<button type="button" class="btn-sm" data-act="keep" data-id="' + id + '" title="' + (b.keep ? 'Let this backup be removed when it is older than the ones kept' : 'Keep this backup for good') + '">' + (b.keep ? 'Unkeep' : 'Keep') + '</button>');
+      if (b.status !== 'queued' && b.status !== 'running') acts.push('<button type="button" class="btn-sm btn-danger" data-act="delete" data-id="' + id + '">Delete</button>');
+      return '<tr' + (b.status === 'failed' ? ' class="log-warn"' : '') + '><td class="nowrap">' + D.esc(D.fmtWhen(b.created_at)) +
+        (b.keep ? ' <span class="badge mt-kept">Kept</span>' : '') + '</td><td>' + type + '</td><td>' + contentsCell(b) + '</td><td>' + driveCell(b) +
+        '</td><td class="mt-acts">' + acts.join(' ') + '</td></tr>';
+    }).join('');
+  }
+
+  function startBackup() {
+    var btn = $('mtStart');
+    btn.disabled = true;
+    $('mtStartMsg').textContent = '';
+    callBackup({ action: 'start', note: $('mtNote').value }).then(function () {
+      $('mtNote').value = '';
+      $('mtStartMsg').textContent = 'Backup started. It takes a minute or two; you can keep working or leave this page.';
+      return loadBackups();
+    }).catch(function (e) {
+      btn.disabled = false;
+      $('mtStartMsg').textContent = e.message;
+    });
+  }
+
+  function backupRowAction(ev) {
+    var btn = ev.target.closest('button[data-act]');
+    if (!btn) return;
+    var id = btn.getAttribute('data-id'), act = btn.getAttribute('data-act');
+    var b = mt.rows.filter(function (x) { return x.id === id; })[0];
+    if (!b) return;
+    if (act === 'download') return downloadBackup(b);
+    var job;
+    if (act === 'keep') job = callBackup({ action: 'keep', id: id, keep: !b.keep });
+    else if (act === 'drive') job = callBackup({ action: 'drive_copy', id: id });
+    else if (act === 'delete') {
+      var where = b.stored && b.drive_folder_id ? ' here and in Google Drive' : b.drive_folder_id ? ' from Google Drive' : '';
+      if (!confirm('Delete the backup made ' + D.fmtWhen(b.created_at) + where + '?' + (b.keep ? '\n\nThis is one you chose to keep.' : '') + '\n\nThis cannot be undone.')) return;
+      job = callBackup({ action: 'delete', id: id }).then(function (r) { if (r && r.message && /Drive/.test(r.message)) alert(r.message); });
+    }
+    if (!job) return;
+    btn.disabled = true;
+    job.then(function () { return loadMaintenance(); }).catch(function (e) { btn.disabled = false; alert(e.message); });
+  }
+
+  function loadScript(src) {
+    return new Promise(function (ok, no) {
+      var s = document.createElement('script');
+      s.src = src; s.onload = ok; s.onerror = function () { no(new Error('Could not load ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+
+  // Build one .zip in the browser from the backup's files.
+  function downloadBackup(b) {
+    var files = (b.files || []).slice(), total = files.length, done = 0, folder = 'NBGM-backup-' + b.id + '/';
+    var chunks = [];
+    function busy(text) { mt.busy[b.id] = text; renderBackups(); }
+    busy('Preparing…');
+    (window.fflate ? Promise.resolve() : loadScript(FFLATE)).then(function () {
+      var F = window.fflate;
+      var zip, finished = new Promise(function (ok, no) {
+        zip = new F.Zip(function (err, dat, final) {
+          if (err) return no(err);
+          chunks.push(dat);
+          if (final) ok();
+        });
+      });
+      // Signed links, 100 at a time.
+      var urls = {}, batches = [];
+      for (var i = 0; i < files.length; i += 100) batches.push(files.slice(i, i + 100));
+      return batches.reduce(function (p, batch) {
+        return p.then(function () {
+          return sb.storage.from('backups').createSignedUrls(batch.map(function (f) { return b.id + '/' + f.p; }), 3600).then(function (r) {
+            if (r.error) throw r.error;
+            r.data.forEach(function (x, k) { if (x.signedUrl) urls[batch[k].p] = x.signedUrl; });
+          });
+        });
+      }, Promise.resolve()).then(function () {
+        var next = 0;
+        function worker() {
+          if (next >= files.length) return Promise.resolve();
+          var f = files[next++];
+          if (!urls[f.p]) return Promise.reject(new Error('Missing file in the backup: ' + f.p));
+          return fetch(urls[f.p]).then(function (r) {
+            if (!r.ok) throw new Error('Could not read ' + f.p + ' (' + r.status + ')');
+            return r.arrayBuffer();
+          }).then(function (buf) {
+            var packed = /\.(json|sql|txt|csv|html?|svg)$/i.test(f.p);
+            var entry = packed ? new F.ZipDeflate(folder + f.p, { level: 6 }) : new F.ZipPassThrough(folder + f.p);
+            zip.add(entry);
+            entry.push(new Uint8Array(buf), true);
+            done++;
+            busy('Downloading ' + done + ' / ' + total + '…');
+            return worker();
+          });
+        }
+        return Promise.all([worker(), worker(), worker(), worker()]);
+      }).then(function () {
+        zip.end();
+        return finished;
+      });
+    }).then(function () {
+      var url = URL.createObjectURL(new Blob(chunks, { type: 'application/zip' }));
+      var a = document.createElement('a');
+      a.href = url; a.download = 'NBGM-backup-' + b.id + '.zip';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      callBackup({ action: 'downloaded', id: b.id }).catch(function () {});
+      delete mt.busy[b.id]; renderBackups();
+    }).catch(function (e) {
+      delete mt.busy[b.id]; renderBackups();
+      alert('The download did not finish: ' + (e.message || e));
+    });
+  }
+
+  function fillSchedule() {
+    var s = mt.settings;
+    $('mtEnabled').checked = !!s.enabled;
+    $('mtFreq').value = s.frequency || 'weekly';
+    $('mtDay').value = String(s.weekday != null ? s.weekday : 0);
+    $('mtHour').value = String(s.hour != null ? s.hour : 2);
+    $('mtKeep').value = s.keep_count || 8;
+    $('mtDriveKeep').value = s.drive_keep || 12;
+    $('mtNotify').value = s.notify_email || '';
+    $('mtDayWrap').hidden = $('mtFreq').value === 'daily';
+  }
+
+  function updateSpace() {
+    var buckets = mt.overview.buckets || {}, site = 0;
+    Object.keys(buckets).forEach(function (k) { if (k !== 'backups') site += Number(buckets[k]) || 0; });
+    var last = mt.rows.filter(function (b) { return b.status === 'done' && b.stored; })[0];
+    if (!last) { $('mtSpace').textContent = ''; return; }
+    var kept = mt.rows.filter(function (b) { return b.status === 'done' && b.stored && b.keep; }).reduce(function (a, b) { return a + Number(b.size_bytes); }, 0);
+    var est = site + kept + Number(last.size_bytes) * (Number($('mtKeep').value) || 1);
+    var over = est > FREE_STORAGE * 0.9;
+    $('mtSpace').innerHTML = 'Each backup is about ' + fmtBytes(last.size_bytes) + '. Keeping ' + (Number($('mtKeep').value) || 1) +
+      ' uses about <strong' + (over ? ' class="inactive"' : '') + '>' + fmtBytes(est) + '</strong> of the 1 GB free storage, counting the website&rsquo;s own files' +
+      (over ? '. That is too close to the limit: keep fewer here and more in Google Drive.' : '.');
+  }
+
+  function saveSchedule(ev) {
+    ev.preventDefault();
+    $('mtSchedMsg').textContent = 'Saving…';
+    callBackup({
+      action: 'settings', enabled: $('mtEnabled').checked, frequency: $('mtFreq').value, weekday: +$('mtDay').value,
+      hour: +$('mtHour').value, keep_count: +$('mtKeep').value, drive_keep: +$('mtDriveKeep').value, notify_email: $('mtNotify').value
+    }).then(function () {
+      $('mtSchedMsg').textContent = 'Saved.';
+      return loadMaintenance();
+    }).catch(function (e) { $('mtSchedMsg').textContent = e.message; });
+  }
+
+  function renderDrive() {
+    var o = mt.overview, html;
+    if (o.drive_connected) {
+      html = '<p class="mt-drive-ok">&#10003; Connected' + (o.drive_account ? ' to <strong>' + D.esc(o.drive_account) + '</strong>' : '') + '.' +
+        (o.drive_root_id ? ' <a href="https://drive.google.com/drive/folders/' + encodeURIComponent(o.drive_root_id) + '" target="_blank" rel="noopener">Open the backups folder &#8599;</a>' : '') + '</p>' +
+        '<div class="portal-actions"><button type="button" class="btn-sm" data-drive="connect">Connect again</button> <button type="button" class="btn-sm btn-danger" data-drive="disconnect">Disconnect</button></div>';
+    } else if (o.drive_client_id && o.drive_has_secret) {
+      html = '<p class="note" style="margin:0 0 8px">The Google client is saved. Press the button and sign in with the Google account that should hold the backups.</p>' +
+        '<div class="portal-actions"><button type="button" class="btn btn-gold" data-drive="connect">Connect Google Drive</button></div>';
+    } else {
+      html = '<p class="note" style="margin:0 0 8px"><strong>Not set up yet.</strong> Follow the one-time setup below (about 10 minutes in Google Cloud), then press Connect Google Drive.</p>';
+    }
+    $('mtDriveState').innerHTML = html;
+    $('mtSetup').open = !o.drive_client_id;
+    $('mtClientId').value = o.drive_client_id || '';
+    $('mtClientSecret').value = '';
+    $('mtClientSecret').placeholder = o.drive_has_secret ? 'Saved (paste a new one to replace it)' : 'GOCSPX-…';
+  }
+
+  function saveDriveClient(ev) {
+    ev.preventDefault();
+    var secret = $('mtClientSecret').value.trim();
+    if (!secret && mt.overview.drive_has_secret && $('mtClientId').value.trim() === mt.overview.drive_client_id) { $('mtClientMsg').textContent = 'Nothing changed.'; return; }
+    if (mt.overview.drive_connected && !confirm('Saving a new client disconnects Google Drive until you press Connect again. Continue?')) return;
+    $('mtClientMsg').textContent = 'Saving…';
+    callBackup({ action: 'drive_client', client_id: $('mtClientId').value, client_secret: secret }).then(function () {
+      $('mtClientMsg').textContent = 'Saved. Now press Connect Google Drive above.';
+      return loadMaintenance();
+    }).catch(function (e) { $('mtClientMsg').textContent = e.message; });
+  }
+
+  function driveAction(ev) {
+    var btn = ev.target.closest('button[data-drive]');
+    if (!btn) return;
+    var what = btn.getAttribute('data-drive');
+    if (what === 'disconnect' && !confirm('Disconnect Google Drive? Backups already copied stay in Drive; new ones will not be copied.')) return;
+    btn.disabled = true;
+    callBackup({ action: what === 'connect' ? 'drive_connect' : 'drive_disconnect' }).then(function (r) {
+      if (what === 'connect' && r.url) { location.href = r.url; return; }
+      return loadMaintenance();
+    }).catch(function (e) { btn.disabled = false; alert(e.message); });
+  }
+
   /* ---------- Activity log ---------- */
   var LOG_ACTIONS = [
     ['Member activity', [
@@ -2227,6 +2584,12 @@
       ['announcement_sent', 'Email sent to members'], ['photo_added', 'Gallery photo added'], ['photo_updated', 'Gallery photo updated'], ['photo_deleted', 'Gallery photo deleted'],
       ['signup_added', 'Signed up for event'], ['signup_changed', 'Changed event sign-up'], ['signup_cancelled', 'Cancelled event sign-up'],
       ['video_added', 'Gallery video added'], ['video_updated', 'Gallery video updated'], ['video_deleted', 'Gallery video removed']
+    ]],
+    ['Backups (Maintenance)', [
+      ['backup_started', 'Backup started by hand'], ['backup_done', 'Backup finished'], ['backup_failed', 'Backup failed'],
+      ['backup_downloaded', 'Backup downloaded'], ['backup_deleted', 'Backup deleted'], ['backup_kept', 'Backup marked Keep'], ['backup_unkept', 'Backup Keep removed'],
+      ['backup_settings', 'Backup schedule changed'], ['backup_drive_copied', 'Backup copied to Google Drive'],
+      ['backup_drive_client', 'Google Drive client saved'], ['backup_drive_connected', 'Google Drive connected'], ['backup_drive_disconnected', 'Google Drive disconnected']
     ]],
     ['Public website', [
       ['page_view', 'Page view'], ['slip_search', 'Slip finder search'], ['reserve_click', 'Request a Slip button click'], ['video_play', 'Video played']
@@ -2355,6 +2718,12 @@
       if ('active' in d) parts.push(d.active ? 'Activated' : 'Deactivated');
       if ('can_vote' in d) parts.push(d.can_vote ? 'Voting on' : 'Voting off');
       return parts.join('; ');
+    }
+    if (/^backup_/.test(x.action)) {
+      if (x.action === 'backup_settings') return (d.enabled ? (d.frequency === 'daily' ? 'Every day' : 'Every ' + ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.weekday]) + ' at ' + ((d.hour % 12) || 12) + ':00 ' + (d.hour < 12 ? 'AM' : 'PM') : 'Automatic backups off') + ', keep ' + d.keep_count + ' (Drive ' + d.drive_keep + ')';
+      if (x.action === 'backup_failed') return (d.kind === 'manual' ? 'By hand: ' : 'Scheduled: ') + (d.error || '');
+      if (x.action === 'backup_done') return (d.kind === 'manual' ? 'By hand' : 'Scheduled') + (d.bytes ? ', ' + (d.bytes / 1048576).toFixed(1) + ' MB' : '') + (d.files != null ? ', ' + d.files + ' files' : '');
+      return d.note || '';
     }
     if (x.action === 'slip_request_deleted') return [d.email, d.arrival ? 'arriving ' + d.arrival : ''].filter(Boolean).join(', ');
     if (/^registry_/.test(x.action)) return d.initials ? 'Initials ' + d.initials : '';

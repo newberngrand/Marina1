@@ -6,8 +6,8 @@
 <title>Site Map | New Bern Grand Marina</title>
 <meta name="description" content="Every page of the New Bern Grand Marina website and what it does.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=202612100855">
-<script src="site-look.js?v=202612100855"></script>
+<link rel="stylesheet" href="style.css?v=202612100925">
+<script src="site-look.js?v=202612100925"></script>
 <style>
   .sm-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 18px; }
   .sm-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.88rem; color: var(--muted); }
@@ -432,6 +432,12 @@
         'Headings: Modern or Classic lettering for page titles and the marina name. Buttons: pill, rounded or square.',
         'Home page main photo: upload a new photo or pick one from the Gallery, slide to show more of the top or bottom, or go back to the original.',
         'Choices show on the Admin page right away; Save settings puts them on the whole website for everyone.'] },
+      { name: 'Maintenance', url: 'admin.html#maintenance', icon: 'lock', points: [
+        'Backups of everything: every database table, every uploaded file (documents, photos, videos) and the website’s own files.',
+        'Back up now (with an optional note), or let backups run on a schedule: every week or every day, at a set time (Eastern).',
+        'The newest backups are kept automatically (choose how many); Keep holds one for good; Download saves a whole backup as one .zip file.',
+        'Copy to Google Drive: once connected, each new backup is also copied to a Drive folder, so a copy survives outside Supabase.',
+        'Shows the last backup, the next one, and how much of the free storage is used. A failed backup can email whoever you choose.'] },
       { name: 'Help', url: 'admin.html#help', icon: 'help', points: [
         'Help for admins: this site map and the development setup guide.'], children: [
         { name: 'Development Setup', url: 'dev-setup.html', icon: 'doc', points: [
@@ -517,7 +523,7 @@
     'members:Document Review': [1840, 170, 4, 'docs'], 'members:Gallery': [1860, 470, -3, 'gallery'], 'members:Marina Chat': [1220, 600, 3, 'text'], 'members:Harbor Hunt vs. the Computer': [1905, 365, -3, 'cards'],
     'admin:Current Events': [1345, 885, -1, 'dash'], 'admin:Documents': [1545, 825, 4, 'docs'], 'admin:Gallery': [1735, 885, -3, 'gallery'], 'admin:Gallery Review': [1935, 860, 4, 'gallery'],
     'admin:Members': [1300, 1095, 3, 'table'], 'admin:Email Members': [1515, 1075, -2, 'email'], 'admin:Dock Master': [1620, 960, 3, 'table'], 'admin:Activity Log': [1725, 1120, 2, 'log'],
-    'admin:Visit Replay': [1885, 1010, -5, 'replay'], 'admin:Help': [1150, 965, 4, 'help'], 'admin:Settings': [1180, 1180, 2, 'form'], 'admin:Development Setup': [1120, 1140, -3, 'text'],
+    'admin:Visit Replay': [1885, 1010, -5, 'replay'], 'admin:Help': [1150, 965, 4, 'help'], 'admin:Settings': [1180, 1180, 2, 'form'], 'admin:Development Setup': [1120, 1140, -3, 'text'], 'admin:Maintenance': [1405, 1245, -2, 'table'],
     'board:Board': [330, 1125, -3, 'board'], 'board:Minutes Editor': [560, 1180, 4, 'editor']
   };
   var ISLES = [
@@ -582,9 +588,9 @@
       var s0 = SPOT[k], key = k === 'public:Walk the Docks in 3D' ? 'islet' : k.split(':')[0];
       var c = ISLES.filter(function (i) { return (i.name ? i.g : 'islet') === key; })[0]; if (!c) return;
       var margin = key === 'islet' || key === 'board' ? 25 : key === 'members' ? 30 : 50;
-      function ok(x, y) {
-        if (!inPoly(c.pts, x, y) || distToShore(c, x, y) < margin) return false;
-        return placed.every(function (q) { return Math.abs(q[0] - x) > 182 || Math.abs(q[1] - y) > 128; });
+      function ok(x, y, gap) {
+        if (!inPoly(c.pts, x, y) || distToShore(c, x, y) < (gap ? margin * 0.6 : margin)) return false;
+        return placed.every(function (q) { return Math.abs(q[0] - x) > 182 || Math.abs(q[1] - y) > (gap || 128); });
       }
       var bx = s0[0], by = s0[1];
       if (!ok(bx, by)) {
@@ -593,7 +599,12 @@
           var a = t / 24 * Math.PI * 2, x = s0[0] + Math.cos(a) * r, y = s0[1] + Math.sin(a) * r;
           if (ok(x, y)) { bx = x; by = y; found = true; }
         }
-        if (!found) {   // crowded island: just find dry land
+        // Crowded island: try again with the screens closer together (still not touching).
+        for (r = 15; r < 700 && !found; r += 15) for (t = 0; t < 24 && !found; t++) {
+          a = t / 24 * Math.PI * 2; x = s0[0] + Math.cos(a) * r; y = s0[1] + Math.sin(a) * r;
+          if (ok(x, y, 104)) { bx = x; by = y; found = true; }
+        }
+        if (!found) {   // still no room: just find dry land
           for (r = 15; r < 700; r += 15) { for (t = 0; t < 24; t++) { a = t / 24 * Math.PI * 2; x = s0[0] + Math.cos(a) * r; y = s0[1] + Math.sin(a) * r; if (inPoly(c.pts, x, y)) { bx = x; by = y; r = 1e9; break; } } }
         }
       }
@@ -616,7 +627,7 @@
     ['admin:Email Members', 'members:Email link opener'], ['admin:Email Members', 'members:Cast Your Vote'], ['members:Cast Your Vote', 'members:Event page'],
     ['admin:Documents', 'members:Document Review'], ['members:Member Portal', 'admin:Current Events'], ['admin:Activity Log', 'admin:Visit Replay'],
     ['admin:Current Events', 'admin:Documents'], ['admin:Documents', 'admin:Gallery'], ['admin:Gallery', 'admin:Gallery Review'], ['members:Gallery', 'admin:Gallery Review'], ['public:Gallery', 'members:Gallery'], ['members:Member Portal', 'members:Marina Chat'], ['members:Member Portal', 'members:Harbor Hunt vs. the Computer'], ['admin:Current Events', 'admin:Members'], ['admin:Members', 'admin:Email Members'], ['admin:Email Members', 'admin:Dock Master'],
-    ['admin:Email Members', 'admin:Activity Log'], ['admin:Members', 'admin:Help'], ['admin:Help', 'admin:Settings'], ['admin:Help', 'admin:Development Setup'], ['members:Member Portal', 'board:Board'], ['board:Board', 'board:Minutes Editor']
+    ['admin:Email Members', 'admin:Activity Log'], ['admin:Members', 'admin:Help'], ['admin:Help', 'admin:Settings'], ['admin:Settings', 'admin:Maintenance'], ['admin:Help', 'admin:Development Setup'], ['members:Member Portal', 'board:Board'], ['board:Board', 'board:Minutes Editor']
   ];
   var L = function (cls) { return '<div class="w-ln' + (cls ? ' ' + cls : '') + '"></div>'; };
   var WIRE = {
@@ -823,7 +834,7 @@
 
   // Clicking a screen opens a larger copy of it, showing the real page, right beside the screen.
   var openKey = null;
-  var ADMIN_TAB = { 'Current Events': 'events', Documents: 'docs', Gallery: 'gallery', Members: 'members', 'Email Members': 'email', 'Dock Master': 'dockmaster', 'Activity Log': 'log', Settings: 'settings', Help: 'help' };
+  var ADMIN_TAB = { 'Current Events': 'events', Documents: 'docs', Gallery: 'gallery', Members: 'members', 'Email Members': 'email', 'Dock Master': 'dockmaster', 'Activity Log': 'log', Settings: 'settings', Maintenance: 'maintenance', Help: 'help' };
   function shotUrl(e) {
     if (e.g.id === 'admin' && e.p.url.indexOf('admin.html') === 0) return 'admin.html#' + (ADMIN_TAB[e.p.name] || 'events');
     return e.p.url;
@@ -951,6 +962,6 @@
   start();
 })();
 </script>
-<script src="member-login.js?v=202612100855"></script>
+<script src="member-login.js?v=202612100925"></script>
 </body>
 </html>

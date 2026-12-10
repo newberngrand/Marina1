@@ -2290,3 +2290,30 @@ html[data-buttons="square"] { --btn-radius: 3px; }
 .dm-repeat:hover { border-color: var(--gold); }
 @media (max-width: 560px) { .dm-section { padding: 16px 12px; } .dm-filters select, .dm-filters input[type="search"] { flex: 1 1 100%; max-width: none; } }
 .help-declined { background: #eceff2; color: #56616c; }
+
+/* Admin > Maintenance (backups) */
+.mt-h { margin: 4px 0 4px; color: var(--navy); }
+.mt-alert { background: #e6f3ee; color: #1f6b4a; border-radius: 8px; padding: 10px 14px; font-weight: 600; }
+.mt-alert.mt-alert-bad { background: #fde8e4; color: #9a2c1a; }
+.stat-card.mt-warn { border-top-color: #c0503f; }
+.mt-now { margin-bottom: 14px; }
+.mt-now-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.mt-now-row input { flex: 1 1 260px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.mt-now-row .btn { border: none; cursor: pointer; white-space: nowrap; }
+.mt-now-row .btn[disabled] { opacity: .55; cursor: default; }
+.mt-progress { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.mt-table td { vertical-align: top; }
+.mt-table .vr-bar { margin: 2px 0 4px; min-width: 140px; }
+.mt-acts { white-space: nowrap; text-align: right; }
+.mt-acts .btn-sm { margin: 2px 0; }
+.mt-kept { background: #e8b648; color: #0e2a4a; margin-left: 4px; }
+.admin-form label.mt-check { font-weight: 600; font-size: .95rem; margin-bottom: 10px; }
+.admin-form input[type="number"], .admin-form input[type="password"] { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.mt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px 14px; margin-bottom: 10px; }
+.mt-drive-ok { color: #1f6b4a; margin: 0 0 8px; }
+.mt-setup { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+.mt-setup summary { cursor: pointer; font-weight: 700; color: var(--navy); }
+.mt-steps { margin: 10px 0 14px; padding-left: 22px; line-height: 1.55; font-size: .93rem; }
+.mt-steps li { margin-bottom: 6px; }
+.mt-steps code { background: #eef1f4; padding: 2px 6px; border-radius: 4px; font-size: .85rem; word-break: break-all; }
+@media (max-width: 700px) { .mt-acts { text-align: left; white-space: normal; } }
