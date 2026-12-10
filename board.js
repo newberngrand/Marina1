@@ -316,10 +316,13 @@
 
   function refreshMenuCount() {
     sb.rpc('board_status').then(function (r) {
-      var n = (r.data && r.data.pending) || 0;
-      document.querySelectorAll('.board-count').forEach(function (b) { b.textContent = n; b.hidden = !n; });
+      var st = r.data || {}, m = st.minutes_pending || 0, d = st.docs_pending || 0;
+      $('minTabCount').textContent = m; $('minTabCount').hidden = !m;
+      $('docTabCount').textContent = d; $('docTabCount').hidden = !d;
+      document.querySelectorAll('.board-nav-link .board-count').forEach(function (b) { b.textContent = m + d; b.hidden = !(m + d); });
     });
   }
+
 
   /* ---------- write minutes: drafts and templates ---------- */
   var templates = [], drafts = [], boardNames = [];
@@ -585,8 +588,7 @@
       var open = brReviews.filter(function (r) { return r.status === 'open'; }), closed = brReviews.filter(function (r) { return r.status !== 'open'; });
       $('brList').innerHTML = (open.length ? open.map(reviewCard).join('') : '<p class="note">No documents are waiting for board review.</p>') +
         (closed.length ? '<details class="doc-year"><summary>Closed reviews (' + closed.length + ')</summary>' + closed.map(reviewCard).join('') + '</details>' : '');
-      var mine = open.filter(function (r) { return (brPeople[r.id] || []).some(function (p) { return p.slip === me.board_slip && !p.decision; }); }).length;
-      $('docTabCount').textContent = mine; $('docTabCount').hidden = !mine;
+      refreshMenuCount();
     });
   }
 
@@ -602,6 +604,10 @@
     h += '<div class="note">' + (rem.length && rv.due_date ? 'Reminders: ' + rem.map(remText).map(D.esc).join(', ') : 'No reminder emails') + '</div>';
     if (rv.message) h += '<p style="margin:8px 0">' + D.esc(rv.message).replace(/\n/g, '<br>') + '</p>';
     h += '<div class="portal-actions" style="margin:8px 0"><button type="button" class="btn btn-gold" data-br-open="' + i + '">Open ' + D.esc(rv.file_name) + '</button></div>';
+    h += '<div class="note">Google Drive: ' + (rv.drive_status === 'copied' && rv.drive_url ? '<a href="' + D.esc(rv.drive_url) + '" target="_blank" rel="noopener">open the copy</a>'
+      : rv.drive_status === 'pending' ? 'copying&hellip;'
+      : rv.drive_status === 'failed' ? '<span class="br-due-late" title="' + D.esc(rv.drive_error || '') + '">copy failed</span> <button type="button" class="btn-sm" data-br-drive="' + i + '">Try again</button>'
+      : 'not saved <button type="button" class="btn-sm" data-br-drive="' + i + '">Save to Google Drive</button>') + '</div>';
     if (mine && rv.status === 'open') {
       h += '<div class="br-mine">' + (mine.decision ? '<strong>Your response: ' + DECIDED[mine.decision][0] + '</strong>' + (mine.comment ? ' &mdash; ' + D.esc(mine.comment) : '') + '<div class="note">You can change it until the review is closed.</div>'
         : '<strong>Your review is needed.</strong>') +
@@ -623,7 +629,7 @@
       '<button type="button" class="btn-sm" data-br-toggle="' + i + '">' + (rv.status === 'open' ? 'Close review' : 'Reopen') + '</button> ' +
       (rv.created_by_slip === me.board_slip || amAdmin ? '<button type="button" class="btn-sm btn-danger" data-br-del="' + i + '">Delete</button>' : '') + '</div>';
     h += '<div class="member-login-note" id="brN-' + rv.id + '"' + (brOpen[rv.id] ? '' : ' hidden') + '>' + D.esc(brOpen[rv.id] || '') + '</div>';
-    h += '<form class="member-form board-upload" id="brEdit-' + rv.id + '" hidden></form></div>';
+    h += '<form class="member-form wide-form" id="brEdit-' + rv.id + '" hidden></form></div>';
     return h;
   }
 
@@ -697,7 +703,10 @@
     }).then(function (r) {
       if (r.error) { if (path) sb.storage.from('marina-docs').remove([path]); path = null; throw new Error(r.error.message); }
       id = r.data.id;
-      if (oldPath) sb.storage.from('marina-docs').remove([oldPath]);
+      if (oldPath) {
+        sb.storage.from('marina-docs').remove([oldPath]);
+        if (rv.drive_folder_id) callFn('board-drive', { action: 'copy', review_id: rv.id }).then(loadReviews, loadReviews);
+      }
       btn.textContent = 'Emailing reviewers…';
       return callFn('review', { action: 'board_sync', review_id: id, slips: v.who }).then(function (x) {
         var bits = [];
@@ -708,7 +717,6 @@
         brOpen[id] = bits.join(' ') || 'Saved.';
       }, function (ex) { brOpen[id] = 'Saved, but the reviewer emails were not sent: ' + ex.message; });
     }).then(function () {
-      if (!rv) { $('brForm').innerHTML = formHtml(null); $('brAddBox').open = false; }
       return loadReviews();
     }).then(function () {
       var c = $('br-' + id); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -721,10 +729,8 @@
     Promise.all([sb.rpc('board_members'), sb.rpc('is_admin')]).then(function (res) {
       brBoard = res[0].data || [];
       amAdmin = !!res[1].data;
-      $('brForm').innerHTML = formHtml(null);
       loadReviews();
     });
-    $('brForm').addEventListener('submit', function (e) { e.preventDefault(); saveReview($('brForm'), null); });
     $('brList').addEventListener('submit', function (e) {
       var f = e.target.closest('form[id^="brEdit-"]'); if (!f) return;
       e.preventDefault();
@@ -753,6 +759,12 @@
           brOpen[x.id] = 'Your response was saved.';
           loadReviews();
         });
+        return;
+      }
+      if ((b = t.closest('[data-br-drive]'))) {
+        var dv = brReviews[+b.getAttribute('data-br-drive')];
+        b.disabled = true; b.textContent = 'Saving\u2026';
+        callFn('board-drive', { action: 'copy', review_id: dv.id }).then(loadReviews, function (ex) { alert(ex.message); loadReviews(); });
         return;
       }
       if ((b = t.closest('[data-br-resend]'))) {
@@ -813,12 +825,12 @@
   function agentCard(a, i) {
     var runs = agRuns[a.id] || [], last = runs[0];
     var times = (a.run_hours || []).slice().sort(function (x, y) { return x - y; }).map(hourLabel).join(', ');
-    var h = '<form class="br-card member-form" data-ag="' + i + '"><div class="br-head"><h4>' + D.esc(a.name) + '</h4>' +
+    var h = '<form class="br-card wide-form ag-form" data-ag="' + i + '"><div class="br-head"><h4>' + D.esc(a.name) + '</h4>' +
       '<span class="badge ' + (a.enabled ? 'badge-social">On' : 'badge-notice">Off') + '</span></div>' +
       '<p class="note" style="margin:6px 0">' + D.esc(a.description) + '</p>' +
       '<p class="note" style="margin:0 0 8px">' + (a.enabled && times ? 'Runs at ' + D.esc(times) + ' Eastern.' : 'Not running.') +
       ' Last run: ' + (last ? D.esc(fmtDate(last.ran_at)) + ' (' + (last.sent ? last.matched + ' message' + (last.matched === 1 ? '' : 's') + ' found, alert sent' : 'nothing new') + ')' : 'none recorded yet') + '</p>' +
-      '<label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="enabled"' + (a.enabled ? ' checked' : '') + '> Agent is on</label>' +
+      '<label class="ag-on"><input type="checkbox" name="enabled"' + (a.enabled ? ' checked' : '') + '> Agent is on</label>' +
       '<div style="margin-top:10px"><strong style="color:var(--navy);font-size:.86rem">Days</strong><div class="ag-days">' +
       DAYS.map(function (d, n) { return '<label><input type="checkbox" name="day" value="' + n + '"' + ((a.run_days || []).indexOf(n) !== -1 ? ' checked' : '') + '> ' + d + '</label>'; }).join('') + '</div></div>' +
       '<div style="margin-top:6px"><strong style="color:var(--navy);font-size:.86rem">Check times (Eastern)</strong><div class="ag-hours">' +
