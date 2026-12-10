@@ -1817,7 +1817,7 @@
 
   function loadReviews() {
     return Promise.all([
-      sb.from('doc_reviews').select('*').order('created_at', { ascending: false }).limit(100),
+      sb.from('doc_reviews').select('*').eq('board', false).order('created_at', { ascending: false }).limit(100),
       sb.from('doc_reviewers').select('*').limit(5000)
     ]).then(function (res) {
       if (res[0].error) { $('rvSection').hidden = true; return; }

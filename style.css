@@ -1583,6 +1583,27 @@ footer.site-footer {
 .board-count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 5px; border-radius: 9px; background: #d6312b; color: #fff;
   font-size: .72rem; font-weight: 800; line-height: 18px; text-align: center; vertical-align: 1px; }
 .board-count[hidden] { display: none; }
+.doc-count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 5px; border-radius: 9px; background: #d6312b; color: #fff;
+  font-size: .72rem; font-weight: 800; line-height: 18px; text-align: center; vertical-align: 1px; }
+.doc-count[hidden] { display: none; }
+/* Board page: Documents / Minutes / Agents menu */
+.board-tabs { margin-bottom: 18px; }
+.board-panel[hidden] { display: none; }
+.br-card { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 0 0 12px; background: #fff; }
+.br-card.br-closed { background: #f7f8fa; }
+.br-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+.br-head h4 { margin: 0; color: var(--navy); }
+.br-due-late { color: #b3392f; font-weight: 700; }
+.br-mine { background: #fff6dd; border: 1px solid #e8b648; border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+.br-mine textarea { width: 100%; min-height: 60px; margin: 6px 0; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; box-sizing: border-box; }
+.br-who { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 4px 0; }
+.br-who label, .ag-days label { flex-direction: row !important; align-items: center; gap: 6px !important; font-weight: 500 !important; }
+.br-rem-row { display: flex; gap: 8px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+.br-rem-row input { width: 70px; }
+.ag-hours { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; margin: 6px 0; }
+.ag-hours label, .ag-days label { display: flex; flex-direction: row; align-items: center; gap: 6px; font-weight: 500; }
+.ag-days { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0; }
+.ag-recips td input, .ag-recips td select { width: 100%; box-sizing: border-box; }
 .board-alert { background: #fff6dd; border: 2px solid #e8b648; color: #0e2a4a; border-radius: 10px; padding: 12px 16px; margin: 0 0 16px; }
 .board-alert a { font-weight: 700; }
 .admin-tab-link { text-decoration: none; display: inline-block; }

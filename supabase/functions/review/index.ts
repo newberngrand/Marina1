@@ -3,6 +3,11 @@
 //   { action: "invite", review_id, board?: true, slips?: "A12, B7", emails?: "a@x.com, Pat Lee <p@y.com>" }
 //        -> adds reviewers (skipping anyone already invited) and emails each new one a private link
 //   { action: "resend", reviewer_id }   -> emails that reviewer's link again
+// Board member (logged in, on the board), for board reviews (doc_reviews.board = true):
+//   { action: "board_sync", review_id, slips: ["A12", ...] }
+//        -> makes the reviewer list exactly those board slips: removes the others, adds and emails new ones
+//   { action: "resend", reviewer_id }   -> as above
+// pg_cron (header x-cron-token): { action: "remind" } -> emails the board review reminders that are due
 // Reviewer (no login; the private link's token is the key):
 //   { action: "get", token }            -> the review, the reviewer's own response, and a link to the file
 //   { action: "respond", token, decision: "approved" | "changes" | "comment", comment }
@@ -25,7 +30,7 @@ const linkify = (s: string) => esc(s)
 const EMAIL = /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type Review = { id: string; title: string; message: string; due_date: string | null; status: string; storage_path: string; file_name: string; size_bytes: number | null };
+type Review = { id: string; title: string; message: string; due_date: string | null; due_time?: string | null; board?: boolean; status: string; storage_path: string; file_name: string; size_bytes: number | null };
 type Reviewer = { id: string; email: string; name: string; token: string };
 
 function fmtDue(d: string | null) {
@@ -33,13 +38,25 @@ function fmtDue(d: string | null) {
   return new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
-function buildHtml(rv: Review, r: Reviewer, sender: string) {
+function fmtTime(t: string | null | undefined) {
+  if (!t) return "";
+  const [h, m] = t.split(":").map(Number);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+function dueText(rv: Review) {
+  return fmtDue(rv.due_date) + (rv.board && rv.due_time ? ` at ${fmtTime(rv.due_time)} Eastern` : "");
+}
+
+function buildHtml(rv: Review, r: Reviewer, sender: string, reminder?: string) {
   const link = `${SITE}/review.html?t=${r.token}`;
   return `<div style="font-family:Arial,sans-serif;color:#1c2733;max-width:600px;line-height:1.55">
     <p>${r.name ? `Dear ${esc(r.name)},` : "Hello,"}</p>
-    <p>${esc(sender)} at New Bern Grand Marina has asked you to review <strong>${esc(rv.title)}</strong>.</p>
+    ${reminder
+      ? `<p>This is a reminder that your review of <strong>${esc(rv.title)}</strong> is ${esc(reminder === "now due" ? "now due" : "due soon (" + reminder + ")")}, and we don't have your response yet.</p>`
+      : `<p>${esc(sender)} at New Bern Grand Marina has asked you to review <strong>${esc(rv.title)}</strong>.</p>`}
     ${rv.message ? `<div style="border-left:3px solid #c9a24a;padding:2px 0 2px 12px;margin:14px 0">${linkify(rv.message)}</div>` : ""}
-    ${rv.due_date ? `<p>Please respond by <strong>${esc(fmtDue(rv.due_date))}</strong>.</p>` : ""}
+    ${rv.due_date ? `<p>Please respond by <strong>${esc(dueText(rv))}</strong>.</p>` : ""}
+    ${rv.board ? `<p style="color:#5c6b7a;font-size:13px">You can also respond on the <a href="${SITE}/board.html#documents" style="color:#1c5d6e">Board page</a> after logging in.</p>` : ""}
     <p style="margin:22px 0"><a href="${esc(link)}" style="display:inline-block;padding:12px 20px;background:#0b2540;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold">Review the document &rarr;</a></p>
     <p style="color:#5c6b7a;font-size:13px;margin-top:-10px">No login needed. This link is just for you, so please don't forward it. You can approve the document, ask for changes, or leave a comment.</p>
     <p style="margin-top:24px">New Bern Grand Marina<br>134 Craven St, New Bern, NC &middot; (252) 638-0318<br><a href="${SITE}" style="color:#1c5d6e">newberngrand.com</a></p>
@@ -87,13 +104,47 @@ Deno.serve(async (req) => {
     return reply(200, { ok: true, responded_at: now });
   }
 
-  /* ---------- Admin side ---------- */
+  /* ---------- pg_cron: send due board review reminders ---------- */
+  if (action === "remind") {
+    const { data: sec } = await db.from("review_secrets").select("cron_token").eq("id", 1).single();
+    if (!sec?.cron_token || req.headers.get("x-cron-token") !== sec.cron_token) return reply(403, { error: "Forbidden" });
+    if (!Deno.env.get("RESEND_API_KEY")) return reply(500, { error: "Email isn't set up (RESEND_API_KEY missing)." });
+    const from = Deno.env.get("MAIL_FROM") ?? Deno.env.get("RESET_FROM") ?? "New Bern Grand Marina <onboarding@resend.dev>";
+    const { data: due, error } = await db.rpc("doc_review_reminders_due");
+    if (error) return reply(500, { error: error.message });
+    // One email per reviewer per review: if several reminders came due together, send the latest.
+    const pick = new Map<string, { review_id: string; reviewer_id: string; keys: string[]; label: string }>();
+    for (const d of (due ?? []) as { review_id: string; reviewer_id: string; reminder_key: string; label: string }[]) {
+      const p = pick.get(d.reviewer_id);
+      if (p) { p.keys.push(d.reminder_key); p.label = d.label; } else pick.set(d.reviewer_id, { ...d, keys: [d.reminder_key] });
+    }
+    let sent = 0, failed = 0;
+    for (const p of pick.values()) {
+      const { data: rv } = await db.from("doc_reviews").select("*").eq("id", p.review_id).maybeSingle();
+      const { data: r } = await db.from("doc_reviewers").select("id, email, name, token").eq("id", p.reviewer_id).maybeSingle();
+      if (!rv || !r) continue;
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${Deno.env.get("RESEND_API_KEY")}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from, to: [r.email], subject: `Reminder: please review ${rv.title}`, html: buildHtml(rv as Review, r as Reviewer, "", p.label) }),
+      });
+      if (!res.ok) { failed++; continue; }
+      sent++;
+      await db.from("doc_review_reminders_sent").upsert(p.keys.map((k) => ({ reviewer_id: r.id, reminder_key: k })), { ignoreDuplicates: true });
+    }
+    return reply(200, { ok: true, sent, failed });
+  }
+
+  /* ---------- Admin side (and board members, for board reviews) ---------- */
   const auth = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const { data: caller } = await db.auth.getUser(auth);
   if (!caller?.user) return reply(401, { error: "Please log in again." });
   const { data: me } = await db.from("members").select("slip, active, owner_name, board_name").eq("user_id", caller.user.id).maybeSingle();
   const { data: isAdmin } = await db.rpc("admin_by_uid", { p_uid: caller.user.id });
-  if (!me?.active || !isAdmin) return reply(403, { error: "Only administrators can send documents for review." });
+  const { data: boardSlip } = await db.rpc("board_slip_by_uid", { p_uid: caller.user.id });
+  if (!me?.active || (!isAdmin && !boardSlip)) return reply(403, { error: "Only administrators can send documents for review." });
+  // Board members (who are not admins) may only work on the board's own reviews.
+  const mayUse = (rv: { board?: boolean } | null) => !!rv && (!!isAdmin || (!!boardSlip && !!rv.board));
   if (!Deno.env.get("RESEND_API_KEY")) return reply(500, { error: "Email isn't set up (RESEND_API_KEY missing)." });
   const from = Deno.env.get("MAIL_FROM") ?? Deno.env.get("RESET_FROM") ?? "New Bern Grand Marina <onboarding@resend.dev>";
   const sender = (me.board_name || String(me.owner_name ?? "").split(",")[0] || "The marina office").trim();
@@ -121,6 +172,7 @@ Deno.serve(async (req) => {
     const { data: r } = await db.from("doc_reviewers").select("id, review_id, email, name, token").eq("id", id).maybeSingle();
     if (!r) return reply(404, { error: "That reviewer is no longer on the list." });
     const { data: rv } = await db.from("doc_reviews").select("*").eq("id", r.review_id).maybeSingle();
+    if (!mayUse(rv)) return reply(403, { error: "Only administrators can do that." });
     const failed = await send(rv as Review, [r as Reviewer]);
     return failed ? reply(502, { error: "The email could not be sent. Please try again later." }) : reply(200, { ok: true });
   }
@@ -130,6 +182,7 @@ Deno.serve(async (req) => {
     if (!UUID.test(id)) return reply(400, { error: "Invalid review" });
     const { data: rv } = await db.from("doc_reviews").select("*").eq("id", id).maybeSingle();
     if (!rv) return reply(404, { error: "That review no longer exists." });
+    if (!mayUse(rv)) return reply(403, { error: "Only administrators can do that." });
 
     type Want = { email: string; name: string; slip: string | null; via: string };
     const want = new Map<string, Want>();
@@ -174,6 +227,34 @@ Deno.serve(async (req) => {
     }
     const failed = inserted.length ? await send(rv as Review, inserted) : 0;
     return reply(200, { ok: true, added: inserted.length, already: want.size - fresh.length, failed, unknown, noEmail, badEmail });
+  }
+
+  if (action === "board_sync") {
+    const id = String(b.review_id ?? "");
+    if (!UUID.test(id)) return reply(400, { error: "Invalid review" });
+    const { data: rv } = await db.from("doc_reviews").select("*").eq("id", id).maybeSingle();
+    if (!rv || !rv.board) return reply(404, { error: "That document is no longer under review." });
+    if (!mayUse(rv)) return reply(403, { error: "Only board members can do that." });
+    const slips = new Set((Array.isArray(b.slips) ? b.slips : []).map((x) => String(x).toUpperCase()).filter((x) => /^[A-Z0-9-]{1,20}$/.test(x)));
+    const { data: board } = await db.from("members").select("slip, owner_name, board_name, email").eq("is_board", true).eq("active", true);
+    const pickBoard = (board ?? []).filter((m) => slips.has(m.slip));
+    const noEmail = pickBoard.filter((m) => !EMAIL.test(String(m.email ?? "").trim())).map((m) => m.slip);
+    const { data: existing } = await db.from("doc_reviewers").select("id, slip, via").eq("review_id", id);
+    const remove = (existing ?? []).filter((x) => x.via === "board" && !slips.has(String(x.slip))).map((x) => x.id);
+    if (remove.length) await db.from("doc_reviewers").delete().in("id", remove);
+    const have = new Set((existing ?? []).map((x) => String(x.slip)));
+    const fresh = pickBoard.filter((m) => !have.has(m.slip) && EMAIL.test(String(m.email ?? "").trim())).map((m) => ({
+      review_id: id, email: String(m.email).trim(), slip: m.slip, via: "board",
+      name: (m.board_name || String(m.owner_name ?? "").split(",")[0] || "").trim(),
+    }));
+    let inserted: Reviewer[] = [];
+    if (fresh.length) {
+      const { data, error } = await db.from("doc_reviewers").upsert(fresh, { onConflict: "review_id,email", ignoreDuplicates: true }).select("id, email, name, token");
+      if (error) return reply(500, { error: error.message });
+      inserted = (data ?? []) as Reviewer[];
+    }
+    const failed = inserted.length && rv.status === "open" ? await send(rv as Review, inserted) : 0;
+    return reply(200, { ok: true, added: inserted.length, removed: remove.length, failed, noEmail });
   }
 
   return reply(400, { error: "Unknown action" });
