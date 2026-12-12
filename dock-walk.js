@@ -1675,25 +1675,54 @@ function buildPeople() {
   pedBox = [x0 - 60, y0, x1 + 60, y1];
   pedBlocked = blocked.filter(function (p) { var b = bbox(p); return b[2] > pedBox[0] && b[0] < pedBox[2]; });
 
-  // body parts, each built standing at the origin facing +z (feet)
-  function cap(r, len, ty, sx, sz) { var g = new THREE.CapsuleGeometry(r, len, 4, 10); g.scale(sx || 1, 1, sz || 1); g.translate(0, ty, 0); return g; }
-  var leg = cap(0.21, 2.3, -1.37, 1, 1.08), lp = leg.attributes.position, lc = [];
-  for (var i = 0; i < lp.count; i++) { var shoe = lp.getY(i) < -2.42 ? 0.22 : 1; lc.push(shoe, shoe, shoe); } // dark shoes
-  leg.setAttribute('color', new THREE.Float32BufferAttribute(lc, 3));
-  var torso = cap(0.42, 1.2, 3.88, 1.38, 0.74);
-  var sleeve = cap(0.17, 0.7, -0.42), fore = cap(0.13, 0.95, -1.22);
-  var head = new THREE.SphereGeometry(0.4, 14, 10); head.scale(0.9, 1.06, 0.98); head.translate(0, 5.36, 0);
-  var hair = new THREE.SphereGeometry(0.43, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52); hair.scale(0.93, 1.02, 1); hair.translate(0, 5.42, -0.03);
-  var n = lowPower ? 22 : 44, mat = function (vc) { return new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: !!vc }); };
-  function im(g, count, vc) { var m = new THREE.InstancedMesh(g, mat(vc), count); m.castShadow = true; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); return m; }
-  pedParts = { leg: im(leg, n * 2, true), torso: im(torso, n), sleeve: im(sleeve, n * 2), fore: im(fore, n * 2), head: im(head, n), hair: im(hair, n) };
+  // ---- body parts (feet), built facing +z. Limbs hang from their joint at the origin; head parts sit on a neck
+  // pivot; the body parts stand on the ground. A 1.0-scale adult is about 5 ft 9 in.
+  function mg(list) { return mergeGeometries(list.map(function (g) { return strip(g.index ? g.toNonIndexed() : g); }), false); }
+  function cap(r, len, x, y, z, sx, sy, sz, seg) { var g = new THREE.CapsuleGeometry(r, len, 4, seg || 10); g.scale(sx || 1, sy || 1, sz || 1); g.translate(x, y, z); return g; }
+  function ball(r, x, y, z, sx, sy, sz, ws, hs) { var g = new THREE.SphereGeometry(r, ws || 14, hs || 10); g.scale(sx || 1, sy || 1, sz || 1); g.translate(x, y, z); return g; }
+  var thigh = cap(0.215, 1.0, 0, -0.66, 0, 1, 1, 1.05), shin = cap(0.17, 1.02, 0, -0.64, 0, 1, 1, 1.05);
+  var shoe = (function () { var g = new THREE.CapsuleGeometry(0.15, 0.5, 4, 10); g.rotateX(Math.PI / 2); g.scale(1.15, 0.85, 1); g.translate(0, -1.35, 0.14); return g; })();
+  var pelvis = ball(1, 0, 3.0, 0, 0.6, 0.42, 0.4);
+  var torso = new THREE.LatheGeometry([[0, 3.1], [0.5, 3.16], [0.53, 3.45], [0.52, 3.75], [0.57, 4.15], [0.62, 4.5], [0.6, 4.68], [0.46, 4.84], [0.2, 4.93], [0, 4.95]].map(function (q) { return new THREE.Vector2(q[0], q[1]); }), 18);
+  torso.scale(1, 1, 0.62);
+  var upper = cap(0.135, 0.72, 0, -0.45, 0), fore = cap(0.115, 0.72, 0, -0.44, 0), hand = ball(1, 0, -0.98, 0.02, 0.085, 0.16, 0.12, 8, 6);
+  var skirt = new THREE.CylinderGeometry(0.52, 0.78, 1.35, 16, 1, true); skirt.scale(1, 1, 0.78); skirt.translate(0, 2.55, 0);
+  // head on the neck pivot (y 4.92): neck, skull, jaw, nose and ears in skin
+  var neck = new THREE.CylinderGeometry(0.14, 0.16, 0.36, 10); neck.translate(0, 0.08, 0);
+  var head = mg([neck, ball(0.36, 0, 0.47, 0.01, 0.86, 1.08, 0.97, 16, 12), ball(0.25, 0, 0.3, 0.07, 0.95, 0.8, 1),
+    cap(0.045, 0.1, 0, 0.44, 0.33, 1, 1, 1, 6), ball(0.07, -0.31, 0.46, -0.01, 0.5, 1, 0.8, 8, 6), ball(0.07, 0.31, 0.46, -0.01, 0.5, 1, 0.8, 8, 6)]);
+  var eyes = mg([ball(0.042, -0.12, 0.53, 0.315, 1, 0.8, 0.6, 8, 6), ball(0.042, 0.12, 0.53, 0.315, 1, 0.8, 0.6, 8, 6),
+    ball(0.075, -0.12, 0.605, 0.31, 1, 0.22, 0.4, 8, 4), ball(0.075, 0.12, 0.605, 0.31, 1, 0.22, 0.4, 8, 4), ball(0.075, 0, 0.33, 0.3, 1, 0.24, 0.35, 8, 4)]); // eyes, brows and mouth
+  var shades = mg([ball(0.1, -0.12, 0.53, 0.325, 1, 0.62, 0.3, 10, 6), ball(0.1, 0.12, 0.53, 0.325, 1, 0.62, 0.3, 10, 6),
+    (function () { var g = new THREE.BoxGeometry(0.62, 0.03, 0.03); g.translate(0, 0.565, 0.33); return g; })()]);
+  function dome(x, y, z, sx, sy, sz, open, tilt) { // hair or a crown, tipped back so the hairline clears the eyes
+    var g = new THREE.SphereGeometry(0.385, 16, 8, 0, Math.PI * 2, 0, Math.PI * (open || 0.55)); g.scale(sx, sy, sz); g.rotateX(tilt === undefined ? -0.6 : tilt); g.translate(x, y, z); return g;
+  }
+  var hairShort = mg([dome(0, 0.5, -0.025, 0.9, 1.1, 1.02), ball(0.3, 0, 0.42, -0.12, 1.02, 0.85, 0.7, 12, 8)]);
+  var hairLong = mg([dome(0, 0.5, -0.02, 0.92, 1.12, 1.04, 0.6), ball(1, 0, 0.2, -0.17, 0.37, 0.52, 0.2, 12, 8), ball(1, -0.28, 0.25, -0.02, 0.1, 0.4, 0.22, 8, 6), ball(1, 0.28, 0.25, -0.02, 0.1, 0.4, 0.22, 8, 6)]);
+  var pony = mg([dome(0, 0.5, -0.02, 0.9, 1.1, 1.02), (function () { var g = new THREE.CapsuleGeometry(0.085, 0.45, 4, 8); g.rotateX(-0.35); g.translate(0, 0.36, -0.43); return g; })(), ball(0.1, 0, 0.62, -0.35, 1, 1, 1, 8, 6)]);
+  var capHat = mg([dome(0, 0.55, -0.01, 0.95, 0.95, 1.03, 0.5, -0.3), (function () { var g = new THREE.CylinderGeometry(0.24, 0.26, 0.025, 14); g.scale(1, 1, 1.3); g.translate(0, 0.6, 0.36); return g; })()]);
+  var sunHat = mg([dome(0, 0.55, -0.01, 0.97, 1.05, 1.03, 0.5, -0.2), (function () { var g = new THREE.CylinderGeometry(0.62, 0.66, 0.025, 20); g.translate(0, 0.6, 0); return g; })()]);
 
-  var SHIRT = ['#f4f4f0', '#1f3a5f', '#c0392b', '#2e86c1', '#e8b648', '#5d8a4e', '#7d3c98', '#f0a5a0', '#2a2c30', '#e67e22', '#8fb9d6', '#d9d2c0', '#0e7c7b', '#b03a48', '#ffffff', '#6c8ebf'];
-  var PANTS = ['#2b3a55', '#3b4a63', '#1c1d21', '#c8b58e', '#6b6f74', '#d8cfba', '#4a5d3a', '#7a5c43', '#f2efe6', '#34495e'];
-  var SKIN = ['#f2d3bd', '#e8b896', '#d29b74', '#a86f4c', '#7a4c32', '#5a3825', '#f6dcc8'];
-  var HAIR = ['#2a1d14', '#4a3020', '#7a5532', '#b08850', '#d8c08a', '#cfcfcf', '#1a1a1a', '#8a3b1e'];
-  var CAPS = ['#1f3a5f', '#c0392b', '#f4f4f0', '#e8b648', '#2d5b3a', '#0e2a4a'];
-  var col = new THREE.Color(), pick = function (a) { return a[Math.floor(Math.random() * a.length)]; };
+  var n = lowPower ? 22 : 44;
+  function im(g, count, shadow, rough) {
+    var m = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ roughness: rough || 0.85 }), Math.max(1, count));
+    m.castShadow = shadow !== false; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0; scene.add(m); return m;
+  }
+  pedParts = { thigh: im(thigh, n * 2), shin: im(shin, n * 2), shoe: im(shoe, n * 2, true, 0.6), upper: im(upper, n * 2), fore: im(fore, n * 2), hand: im(hand, n * 2, false, 0.6),
+    pelvis: im(pelvis, n), torso: im(torso, n), skirt: im(skirt, n), head: im(head, n, true, 0.6), eyes: im(eyes, n, false, 0.4), shades: im(shades, n, false, 0.2),
+    hairShort: im(hairShort, n), hairLong: im(hairLong, n), pony: im(pony, n), capHat: im(capHat, n), sunHat: im(sunHat, n) };
+
+  var SHIRT = ['#f4f4f0', '#1f3a5f', '#c0392b', '#2e86c1', '#e8b648', '#5d8a4e', '#7d3c98', '#f0a5a0', '#2a2c30', '#e67e22', '#8fb9d6', '#d9d2c0', '#0e7c7b', '#b03a48', '#ffffff', '#6c8ebf', '#f5e6c8', '#9bc4a8'];
+  var PANTS = ['#2b3a55', '#3b4a63', '#1c1d21', '#c8b58e', '#6b6f74', '#d8cfba', '#4a5d3a', '#7a5c43', '#f2efe6', '#34495e', '#8a9bb0'];
+  var SHORTS = ['#c8b58e', '#2b3a55', '#d8cfba', '#6b8fb5', '#f2efe6', '#4a5d3a', '#b5534a', '#7a8a6e'];
+  var DRESS = ['#d94f5c', '#f2c14e', '#4f9bd9', '#ffffff', '#7fbf7f', '#e48fb5', '#1f3a5f', '#f08a4b', '#3c9d9b'];
+  var SKIN = ['#f2d3bd', '#e8b896', '#d29b74', '#a86f4c', '#7a4c32', '#5a3825', '#f6dcc8', '#c68863'];
+  var HAIR = ['#2a1d14', '#4a3020', '#7a5532', '#b08850', '#d8c08a', '#1a1a1a', '#8a3b1e', '#3a2a20'], GREY = ['#cfcfcf', '#a9a9a9', '#e6e6e6'], DARKHAIR = ['#1a1a1a', '#2a1d14', '#241a14'];
+  var HATS = ['#1f3a5f', '#c0392b', '#f4f4f0', '#e8b648', '#2d5b3a', '#0e2a4a', '#d9c7a0'];
+  var SHOES = ['#f2f2f2', '#2a2a2a', '#7a5232', '#3b5a8a', '#c9b79c', '#5a5a5a', '#e9e3d6'];
+  var col = new THREE.Color(), pick = function (a) { return a[Math.floor(Math.random() * a.length)]; }, chance = function (c) { return Math.random() < c; };
+  function add(mesh, hex) { var k = mesh.count++; mesh.setColorAt(k, col.set(hex)); return k; }
   var area = pedWalk.map(function (p) { var b = bbox(p); return (b[2] - b[0]) * (b[3] - b[1]); }), total = area.reduce(function (a, b) { return a + b; }, 0);
   for (var k = 0; k < n; k++) {
     var x = 0, y = 0, ok = false;
@@ -1703,28 +1732,41 @@ function buildPeople() {
       ok = pedOK(x, y) && Math.hypot(x - player.x, y - player.y) > 12;
     }
     if (!ok) continue;
-    var shirt = pick(SHIRT), skin = pick(SKIN);
-    pedParts.torso.setColorAt(peds.length, col.set(shirt));
-    pedParts.head.setColorAt(peds.length, col.set(skin));
-    pedParts.hair.setColorAt(peds.length, col.set(Math.random() < 0.3 ? pick(CAPS) : pick(HAIR)));
-    var pants = pick(PANTS), longSleeves = Math.random() < 0.35;
+    // who they are and what they're wearing
+    var child = chance(0.12), older = !child && chance(0.2), fem = chance(0.5);
+    var skin = pick(SKIN), shirt = pick(SHIRT), shoes = pick(SHOES);
+    var dress = fem && !older && chance(0.3), shorts = !dress && chance(child ? 0.7 : 0.45);
+    var legCol = dress ? skin : shorts ? pick(SHORTS) : pick(PANTS), shinCol = dress || shorts ? skin : legCol;
+    if (dress) shirt = pick(DRESS);
+    var sleeves = chance(0.25) ? 'long' : fem && chance(0.25) ? 'none' : 'short';
+    var hairCol = older ? pick(GREY) : SKIN.indexOf(skin) % 8 >= 3 && SKIN.indexOf(skin) !== 6 ? pick(DARKHAIR) : pick(HAIR), q = { thigh: [], shin: [], shoe: [], upper: [], fore: [], hand: [] };
     for (var sd = 0; sd < 2; sd++) {
-      pedParts.leg.setColorAt(peds.length * 2 + sd, col.set(pants));
-      pedParts.sleeve.setColorAt(peds.length * 2 + sd, col.set(shirt));
-      pedParts.fore.setColorAt(peds.length * 2 + sd, col.set(longSleeves ? shirt : skin));
+      q.thigh.push(add(pedParts.thigh, legCol)); q.shin.push(add(pedParts.shin, shinCol)); q.shoe.push(add(pedParts.shoe, shoes));
+      q.upper.push(add(pedParts.upper, sleeves === 'none' ? skin : shirt)); q.fore.push(add(pedParts.fore, sleeves === 'long' ? shirt : skin)); q.hand.push(add(pedParts.hand, skin));
     }
-    peds.push({ x: x, y: y, h: surface(x, y) || LAND_H, dir: Math.random() * 6.283, want: 0, spd: 2.8 + Math.random() * 1.7, s: 0.86 + Math.random() * 0.2,
-      ph: Math.random() * 6.283, amp: 1, wander: Math.random() * 4, pause: 0, look: 0 });
+    q.pelvis = add(pedParts.pelvis, dress ? shirt : legCol); q.torso = add(pedParts.torso, shirt);
+    q.head = add(pedParts.head, skin); q.eyes = -1; q.shades = -1;
+    if (chance(0.35)) q.shades = add(pedParts.shades, '#15171a'); else q.eyes = add(pedParts.eyes, '#2a211c');
+    if (dress) q.skirt = add(pedParts.skirt, shirt);
+    var hat = chance(child ? 0.35 : 0.3), style;
+    if (hat) style = chance(0.7) ? 'capHat' : 'sunHat';
+    else if (fem) style = chance(0.45) ? 'hairLong' : chance(0.6) ? 'pony' : 'hairShort';
+    else style = older && chance(0.35) ? null : 'hairShort';
+    if (style) q[style] = add(pedParts[style], hat ? pick(HATS) : hairCol);
+    if (style === 'capHat' || style === 'sunHat') { if (fem && chance(0.5)) q.hairLong = add(pedParts.hairLong, hairCol); }
+    var s = child ? 0.58 + Math.random() * 0.14 : (fem ? 0.9 : 0.96) + Math.random() * 0.1;
+    peds.push({ x: x, y: y, h: surface(x, y) || LAND_H, dir: Math.random() * 6.283, want: 0, spd: (child ? 3.2 : older ? 2.5 : 2.9) + Math.random() * 1.4, s: s,
+      w: (fem ? 0.92 : 1.02) + Math.random() * 0.14, ph: Math.random() * 6.283, amp: 1, wander: Math.random() * 4, pause: 0, look: 0, hy: 0, hyT: 0, glance: Math.random() * 5, q: q });
     peds[peds.length - 1].want = peds[peds.length - 1].dir;
   }
-  for (var key in pedParts) { var m = pedParts[key]; m.count = key === 'torso' || key === 'head' || key === 'hair' ? peds.length : peds.length * 2; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  for (var key in pedParts) if (pedParts[key].instanceColor) pedParts[key].instanceColor.needsUpdate = true;
 }
-var PM = new THREE.Matrix4(), PL = new THREE.Matrix4(), PV = new THREE.Vector3(), PQ = new THREE.Quaternion(), PS = new THREE.Vector3(), PY = new THREE.Vector3(0, 1, 0);
+var PM = new THREE.Matrix4(), PL = new THREE.Matrix4(), PA = new THREE.Matrix4(), PB = new THREE.Matrix4(), PH = new THREE.Matrix4(), PV = new THREE.Vector3(),
+  PQ = new THREE.Quaternion(), PS = new THREE.Vector3(), PE = new THREE.Euler(), PY = new THREE.Vector3(0, 1, 0);
 function pedAngle(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
 function people(dt) {
   if (!pedParts) return;
   var P = pedParts, la = 5 / S, side = 2.4 / S;
-  function setPart(mesh, idx, px, py, rx) { PL.makeRotationX(rx); PL.setPosition(px, py, 0); mesh.setMatrixAt(idx, PL.premultiply(PM)); }
   for (var i = 0; i < peds.length; i++) {
     var p = peds[i], slow = 1, fx = Math.sin(p.dir), fy = Math.cos(p.dir);
     if (p.pause > 0) {
@@ -1770,15 +1812,28 @@ function people(dt) {
     p.ph += v / (2.3 * p.s) * Math.PI;
     if (p.amp < 0.05) p.ph = Math.round(p.ph / Math.PI) * Math.PI; // standing: feet together
     var h = surface(p.x, p.y); if (h !== null) p.h += (h - p.h) * Math.min(1, dt * 8);
-    // pose
-    var sw = Math.sin(p.ph) * 0.5 * p.amp, bob = Math.abs(Math.cos(p.ph)) * 0.07 * p.amp * p.s;
-    PM.compose(PV.set(wx(p.x), p.h + bob, wz(p.y)), PQ.setFromAxisAngle(PY, p.dir), PS.setScalar(p.s));
-    setPart(P.leg, i * 2, -0.22, 2.85, sw); setPart(P.leg, i * 2 + 1, 0.22, 2.85, -sw);
-    setPart(P.sleeve, i * 2, -0.66, 4.55, -sw * 0.8); setPart(P.sleeve, i * 2 + 1, 0.66, 4.55, sw * 0.8);
-    setPart(P.fore, i * 2, -0.66, 4.55, -sw * 0.8 - 0.1 * p.amp); setPart(P.fore, i * 2 + 1, 0.66, 4.55, sw * 0.8 - 0.1 * p.amp);
-    P.torso.setMatrixAt(i, PM); P.head.setMatrixAt(i, PM); P.hair.setMatrixAt(i, PM);
+    // pose: hips swing the legs and knees bend on the forward swing; arms swing opposite with soft elbows; the head glances around
+    var A = 0.42 * p.amp, sw = Math.sin(p.ph) * A, bob = (Math.abs(Math.cos(p.ph)) * 0.08 * p.amp) * p.s;
+    p.glance -= dt;
+    if (p.glance <= 0) { p.glance = 2 + Math.random() * 5; p.hyT = p.pause > 0 ? 0 : Math.random() < 0.4 ? (Math.random() - 0.5) * 1.4 : 0; }
+    p.hy += (p.hyT - p.hy) * Math.min(1, dt * 3);
+    PM.compose(PV.set(wx(p.x), p.h + bob, wz(p.y)), PQ.setFromAxisAngle(PY, p.dir), PS.set(p.s * p.w, p.s, p.s * p.w));
+    var kL = 0.06 + 0.8 * Math.max(0, Math.cos(p.ph)) * p.amp, kR = 0.06 + 0.8 * Math.max(0, -Math.cos(p.ph)) * p.amp, el = -(0.18 + 0.2 * p.amp);
+    limb(P.thigh, P.shin, P.shoe, p.q.thigh[0], p.q.shin[0], p.q.shoe[0], -0.27, 3.0, -sw - 0.03, kL, 0, 1.3);
+    limb(P.thigh, P.shin, P.shoe, p.q.thigh[1], p.q.shin[1], p.q.shoe[1], 0.27, 3.0, sw - 0.03, kR, 0, 1.3);
+    limb(P.upper, P.fore, P.hand, p.q.upper[0], p.q.fore[0], p.q.hand[0], -0.74, 4.6, sw * 0.8, el, -0.08, 0.92);
+    limb(P.upper, P.fore, P.hand, p.q.upper[1], p.q.fore[1], p.q.hand[1], 0.74, 4.6, -sw * 0.8, el, 0.08, 0.92);
+    P.pelvis.setMatrixAt(p.q.pelvis, PM); P.torso.setMatrixAt(p.q.torso, PM);
+    if (p.q.skirt !== undefined) P.skirt.setMatrixAt(p.q.skirt, PM);
+    PL.makeRotationY(p.hy); PL.setPosition(0, 4.92, 0); PH.multiplyMatrices(PM, PL);
+    for (var hk = 0; hk < HEAD_PARTS.length; hk++) { var nm = HEAD_PARTS[hk], ix = p.q[nm]; if (ix !== undefined && ix >= 0) P[nm].setMatrixAt(ix, PH); }
   }
   for (var key in P) P[key].instanceMatrix.needsUpdate = true;
+}
+var HEAD_PARTS = ['head', 'eyes', 'shades', 'hairShort', 'hairLong', 'pony', 'capHat', 'sunHat'];
+function limb(m1, m2, m3, i1, i2, i3, px, py, r1, r2, rz, len) { // upper part from its joint, lower part from the knee / elbow
+  PL.makeRotationFromEuler(PE.set(r1, 0, rz)); PL.setPosition(px, py, 0); PA.multiplyMatrices(PM, PL); m1.setMatrixAt(i1, PA);
+  PL.makeRotationX(r2); PL.setPosition(0, -len, 0); PB.multiplyMatrices(PA, PL); m2.setMatrixAt(i2, PB); m3.setMatrixAt(i3, PB);
 }
 
 // ---------- audio ----------
