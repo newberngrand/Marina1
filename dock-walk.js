@@ -524,7 +524,7 @@ function hipRoof(poly, base, rise, k) { // sloped roof: the outline shrunk towar
 // ---------- scene ----------
 var renderer, scene, camera, water, sun, sunDir = new THREE.Vector3();
 var walk = [], blocked = [], gangways = [], slips = [], slipByKey = {}, labels = [], marker;
-var shore = [], land = [];
+var shore = [], land = [], pedWalk = []; // pedWalk: main docks and gangways, where the strolling people go
 var player = { x: 0, y: 0, h: LAND_H, yaw: Math.PI, pitch: -0.05, fly: false, vel: new THREE.Vector3(), lift: null, speedMul: 1, landing: false };
 var maxAniso = 8, buildings = [], farShore = null; // buildings: { poly, bb, top } so flying can't pass through walls
 
@@ -952,7 +952,7 @@ function build(svgText) {
 
   // Main docks
   var docks = q('polygon[fill="url(#wood)"]').map(function (p) { return pts(p.getAttribute('points')); });
-  docks.forEach(function (poly) { woodParts.push(extrude(poly, DOCK_H - 1.3, DOCK_H)); walk.push(poly); });
+  docks.forEach(function (poly) { woodParts.push(extrude(poly, DOCK_H - 1.3, DOCK_H)); walk.push(poly); pedWalk.push(poly); });
   // black rubber rub rail around the dock edges (half of the strip hides inside the dock, half sticks out)
   function rubRail(poly, top) {
     for (var i = 0; i < poly.length; i++) {
@@ -968,7 +968,7 @@ function build(svgText) {
     var ys = shoreY(top[0]); if (ys === null || top[1] - ys > 40) return;
     var y1 = top[1] + 2, y0 = ys - 16, gw = 9, gp = [[top[0] - gw / 2, y0], [top[0] + gw / 2, y0], [top[0] + gw / 2, y1], [top[0] - gw / 2, y1]];
     gangways.push({ x: top[0], y0: y0, y1: y1, ys: ys, poly: gp });
-    walk.push(gp);
+    walk.push(gp); pedWalk.push(gp);
     // aluminum gangway (as in the photos): a ridged gray deck, posts and two rails each side
     var len = (y1 - ys) * S, slope = Math.atan2(LAND_H - DOCK_H, len), bx = new THREE.BoxGeometry(gw * S, 0.4, Math.hypot(len, LAND_H - DOCK_H));
     bx.rotateX(-slope); bx.translate(wx(top[0]), (LAND_H + DOCK_H) / 2 - 0.2, wz((y1 + ys) / 2));
@@ -1656,6 +1656,131 @@ function hopperGeometry(col) { // ~40 ft open-top hopper for crushed stone
   return mergeGeometries(o, false);
 }
 
+// ============ People strolling the docks and the riverwalk ============
+// Simple figures (legs, body, arms, head, hair or a cap), one instanced mesh per body part, so dozens of people cost
+// only a few draw calls. Each one wanders: walks on, turns gently, turns back at dock ends and the railing, keeps off
+// the edges, steps around other people and you, and now and then stops to look at the boats.
+var peds = [], pedParts = null, pedBox = null, pedBlocked = [];
+function pedOK(x, y) { // main docks, gangways, or the riverwalk strip along the railing (not the fingers or the street)
+  for (var i = 0; i < pedWalk.length; i++) if (inPoly(x, y, pedWalk[i])) return true;
+  if (x < pedBox[0] || x > pedBox[2]) return false;
+  var ys = shoreY(x); if (ys === null || y > ys - 3 || y < ys - 42) return false;
+  for (var k = 0; k < pedBlocked.length; k++) if (inPoly(x, y, pedBlocked[k])) return false;
+  return true;
+}
+function buildPeople() {
+  if (!pedWalk.length) return;
+  var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  pedWalk.forEach(function (p) { p.forEach(function (q) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }); });
+  pedBox = [x0 - 60, y0, x1 + 60, y1];
+  pedBlocked = blocked.filter(function (p) { var b = bbox(p); return b[2] > pedBox[0] && b[0] < pedBox[2]; });
+
+  // body parts, each built standing at the origin facing +z (feet)
+  function cap(r, len, ty, sx, sz) { var g = new THREE.CapsuleGeometry(r, len, 4, 10); g.scale(sx || 1, 1, sz || 1); g.translate(0, ty, 0); return g; }
+  var leg = cap(0.21, 2.3, -1.37, 1, 1.08), lp = leg.attributes.position, lc = [];
+  for (var i = 0; i < lp.count; i++) { var shoe = lp.getY(i) < -2.42 ? 0.22 : 1; lc.push(shoe, shoe, shoe); } // dark shoes
+  leg.setAttribute('color', new THREE.Float32BufferAttribute(lc, 3));
+  var torso = cap(0.42, 1.2, 3.88, 1.38, 0.74);
+  var sleeve = cap(0.17, 0.7, -0.42), fore = cap(0.13, 0.95, -1.22);
+  var head = new THREE.SphereGeometry(0.4, 14, 10); head.scale(0.9, 1.06, 0.98); head.translate(0, 5.36, 0);
+  var hair = new THREE.SphereGeometry(0.43, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52); hair.scale(0.93, 1.02, 1); hair.translate(0, 5.42, -0.03);
+  var n = lowPower ? 22 : 44, mat = function (vc) { return new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: !!vc }); };
+  function im(g, count, vc) { var m = new THREE.InstancedMesh(g, mat(vc), count); m.castShadow = true; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); return m; }
+  pedParts = { leg: im(leg, n * 2, true), torso: im(torso, n), sleeve: im(sleeve, n * 2), fore: im(fore, n * 2), head: im(head, n), hair: im(hair, n) };
+
+  var SHIRT = ['#f4f4f0', '#1f3a5f', '#c0392b', '#2e86c1', '#e8b648', '#5d8a4e', '#7d3c98', '#f0a5a0', '#2a2c30', '#e67e22', '#8fb9d6', '#d9d2c0', '#0e7c7b', '#b03a48', '#ffffff', '#6c8ebf'];
+  var PANTS = ['#2b3a55', '#3b4a63', '#1c1d21', '#c8b58e', '#6b6f74', '#d8cfba', '#4a5d3a', '#7a5c43', '#f2efe6', '#34495e'];
+  var SKIN = ['#f2d3bd', '#e8b896', '#d29b74', '#a86f4c', '#7a4c32', '#5a3825', '#f6dcc8'];
+  var HAIR = ['#2a1d14', '#4a3020', '#7a5532', '#b08850', '#d8c08a', '#cfcfcf', '#1a1a1a', '#8a3b1e'];
+  var CAPS = ['#1f3a5f', '#c0392b', '#f4f4f0', '#e8b648', '#2d5b3a', '#0e2a4a'];
+  var col = new THREE.Color(), pick = function (a) { return a[Math.floor(Math.random() * a.length)]; };
+  var area = pedWalk.map(function (p) { var b = bbox(p); return (b[2] - b[0]) * (b[3] - b[1]); }), total = area.reduce(function (a, b) { return a + b; }, 0);
+  for (var k = 0; k < n; k++) {
+    var x = 0, y = 0, ok = false;
+    for (var t = 0; t < 60 && !ok; t++) {
+      if (k % 3 === 2) { x = pedBox[0] + Math.random() * (pedBox[2] - pedBox[0]); var ys = shoreY(x); y = ys === null ? 0 : ys - 5 - Math.random() * 30; }
+      else { var r = Math.random() * total, j = 0; while (r > area[j] && j < area.length - 1) r -= area[j++]; var b = bbox(pedWalk[j]); x = b[0] + Math.random() * (b[2] - b[0]); y = b[1] + Math.random() * (b[3] - b[1]); }
+      ok = pedOK(x, y) && Math.hypot(x - player.x, y - player.y) > 12;
+    }
+    if (!ok) continue;
+    var shirt = pick(SHIRT), skin = pick(SKIN);
+    pedParts.torso.setColorAt(peds.length, col.set(shirt));
+    pedParts.head.setColorAt(peds.length, col.set(skin));
+    pedParts.hair.setColorAt(peds.length, col.set(Math.random() < 0.3 ? pick(CAPS) : pick(HAIR)));
+    var pants = pick(PANTS), longSleeves = Math.random() < 0.35;
+    for (var sd = 0; sd < 2; sd++) {
+      pedParts.leg.setColorAt(peds.length * 2 + sd, col.set(pants));
+      pedParts.sleeve.setColorAt(peds.length * 2 + sd, col.set(shirt));
+      pedParts.fore.setColorAt(peds.length * 2 + sd, col.set(longSleeves ? shirt : skin));
+    }
+    peds.push({ x: x, y: y, h: surface(x, y) || LAND_H, dir: Math.random() * 6.283, want: 0, spd: 2.8 + Math.random() * 1.7, s: 0.86 + Math.random() * 0.2,
+      ph: Math.random() * 6.283, amp: 1, wander: Math.random() * 4, pause: 0, look: 0 });
+    peds[peds.length - 1].want = peds[peds.length - 1].dir;
+  }
+  for (var key in pedParts) { var m = pedParts[key]; m.count = key === 'torso' || key === 'head' || key === 'hair' ? peds.length : peds.length * 2; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+}
+var PM = new THREE.Matrix4(), PL = new THREE.Matrix4(), PV = new THREE.Vector3(), PQ = new THREE.Quaternion(), PS = new THREE.Vector3(), PY = new THREE.Vector3(0, 1, 0);
+function pedAngle(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
+function people(dt) {
+  if (!pedParts) return;
+  var P = pedParts, la = 5 / S, side = 2.4 / S;
+  function setPart(mesh, idx, px, py, rx) { PL.makeRotationX(rx); PL.setPosition(px, py, 0); mesh.setMatrixAt(idx, PL.premultiply(PM)); }
+  for (var i = 0; i < peds.length; i++) {
+    var p = peds[i], slow = 1, fx = Math.sin(p.dir), fy = Math.cos(p.dir);
+    if (p.pause > 0) {
+      p.pause -= dt; p.want = p.look;
+      if (p.pause <= 0) p.want = p.dir + (Math.random() < 0.5 ? 1.2 : -1.2);
+    } else {
+      p.wander -= dt;
+      if (p.wander <= 0) {
+        p.wander = 2 + Math.random() * 5; p.want = p.dir + (Math.random() - 0.5) * 1.2;
+        if (Math.random() < 0.15 && p.h < LAND_H - 0.5) { p.pause = 3 + Math.random() * 9; p.look = p.dir + (Math.random() < 0.5 ? 1.5708 : -1.5708); } // stop and look at the boats
+      }
+      if (!pedOK(p.x + fx * la, p.y + fy * la)) { // something ahead: the end of the dock, the railing or a wall
+        var offs = [0.5, 1, 1.6, 2.3, 3.1416], sg = Math.random() < 0.5 ? 1 : -1, found = false;
+        for (var k = 0; k < offs.length * 2 && !found; k++) {
+          var a = p.dir + offs[k >> 1] * (k & 1 ? -sg : sg);
+          if (pedOK(p.x + Math.sin(a) * la, p.y + Math.cos(a) * la)) { p.want = a; found = true; }
+        }
+        if (!found) p.want = p.dir + Math.PI;
+        slow = 0.6;
+      }
+      // keep off the edges: feel to each side and lean away
+      if (!pedOK(p.x + fy * side, p.y - fx * side)) p.want -= 0.9 * dt; // edge on the right
+      if (!pedOK(p.x - fy * side, p.y + fx * side)) p.want += 0.9 * dt; // edge on the left
+      // step around other people and the visitor
+      var others = player.fly ? peds.length : peds.length + 1;
+      for (var o = 0; o < others; o++) {
+        if (o === i) continue;
+        var ox = o < peds.length ? peds[o].x : player.x, oy = o < peds.length ? peds[o].y : player.y;
+        var dx = (ox - p.x) * S, dy = (oy - p.y) * S, d2 = dx * dx + dy * dy;
+        if (d2 > 36) continue;
+        var ahead = dx * fx + dy * fy; if (ahead <= 0) continue;
+        var cross = dx * fy - dy * fx; // > 0: they're on the right
+        p.want += (cross > 0 ? -1 : 1) * 1.6 * dt;
+        if (d2 < 6) slow = Math.min(slow, ahead < 1.6 ? 0 : 0.4);
+      }
+    }
+    var diff = pedAngle(p.want - p.dir), turn = 2.4 * dt;
+    p.dir += Math.max(-turn, Math.min(turn, diff));
+    if (p.pause > 0 || Math.abs(diff) > 2) slow = Math.min(slow, p.pause > 0 ? 0 : 0.3); // stop, or turn around nearly on the spot
+    var v = p.spd * slow * dt, nx = p.x + Math.sin(p.dir) * v / S, ny = p.y + Math.cos(p.dir) * v / S;
+    if (v > 0 && pedOK(nx, ny)) { p.x = nx; p.y = ny; } else v = 0;
+    p.amp += ((v > 0 ? 1 : 0) - p.amp) * Math.min(1, dt * 6);
+    p.ph += v / (2.3 * p.s) * Math.PI;
+    if (p.amp < 0.05) p.ph = Math.round(p.ph / Math.PI) * Math.PI; // standing: feet together
+    var h = surface(p.x, p.y); if (h !== null) p.h += (h - p.h) * Math.min(1, dt * 8);
+    // pose
+    var sw = Math.sin(p.ph) * 0.5 * p.amp, bob = Math.abs(Math.cos(p.ph)) * 0.07 * p.amp * p.s;
+    PM.compose(PV.set(wx(p.x), p.h + bob, wz(p.y)), PQ.setFromAxisAngle(PY, p.dir), PS.setScalar(p.s));
+    setPart(P.leg, i * 2, -0.22, 2.85, sw); setPart(P.leg, i * 2 + 1, 0.22, 2.85, -sw);
+    setPart(P.sleeve, i * 2, -0.66, 4.55, -sw * 0.8); setPart(P.sleeve, i * 2 + 1, 0.66, 4.55, sw * 0.8);
+    setPart(P.fore, i * 2, -0.66, 4.55, -sw * 0.8 - 0.1 * p.amp); setPart(P.fore, i * 2 + 1, 0.66, 4.55, sw * 0.8 - 0.1 * p.amp);
+    P.torso.setMatrixAt(i, PM); P.head.setMatrixAt(i, PM); P.hair.setMatrixAt(i, PM);
+  }
+  for (var key in P) P[key].instanceMatrix.needsUpdate = true;
+}
+
 // ---------- audio ----------
 var AU = { ctx: null, on: true, master: null, noise: null, clicks: [], splash: null, eng: null };
 try { AU.on = localStorage.getItem('dwSound') !== 'off'; } catch (e) {}
@@ -2035,6 +2160,7 @@ function update(dt) {
     dot.style.setProperty('--yaw', (-player.yaw * 180 / Math.PI) + 'deg');
   }
   life(dt);
+  people(dt);
 }
 function resize() {
   var w = wrap.clientWidth, h = wrap.clientHeight;
@@ -2094,12 +2220,13 @@ function start() {
     // start on the riverwalk at the head of C Dock, looking down the dock
     var c = gangways.reduce(function (b, g) { return !b || Math.abs(g.x - 890) < Math.abs(b.x - 890) ? g : b; }, null);
     player.x = c ? c.x : 890; player.y = c ? c.ys - 12 : 490; player.yaw = Math.PI; player.h = LAND_H + EYE;
+    buildPeople(); // after the start spot is known, so nobody starts in your face
     var want = new URLSearchParams(location.search).get('slip');
     if (want) goToSlip(want);
     $('dwWhere').textContent = '';
     paintFly();
     loop();
-    window.dockWalk = { train: function () { return train; }, AU: AU, gulls: gulls, fishes: fishes, spawnMullet: spawnMullet, player: player, goToSlip: goToSlip, surface: surface, slips: slips, renderer: renderer, scene: scene, camera: camera, update: update, setFly: setFly, groundAt: groundAt };
+    window.dockWalk = { peds: function () { return peds; }, train: function () { return train; }, AU: AU, gulls: gulls, fishes: fishes, spawnMullet: spawnMullet, player: player, goToSlip: goToSlip, surface: surface, slips: slips, renderer: renderer, scene: scene, camera: camera, update: update, setFly: setFly, groundAt: groundAt };
   }).catch(function () { $('dwWhere').textContent = 'Couldn’t load the marina map. Please refresh to try again.'; });
 }
 start();
