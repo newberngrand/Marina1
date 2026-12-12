@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { Water } from 'three/addons/objects/Water.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -1657,10 +1657,11 @@ function hopperGeometry(col) { // ~40 ft open-top hopper for crushed stone
 }
 
 // ============ People strolling the docks and the riverwalk ============
-// Simple figures (legs, body, arms, head, hair or a cap), one instanced mesh per body part, so dozens of people cost
-// only a few draw calls. Each one wanders: walks on, turns gently, turns back at dock ends and the railing, keeps off
-// the edges, steps around other people and you, and now and then stops to look at the boats.
-var peds = [], pedParts = null, pedBox = null, pedBlocked = [];
+// Everyone is drawn by one skinned, instanced mesh (and the dogs by another): a smooth body with real joints, posed
+// every frame from a small texture of bone matrices and colored per person by region (skin, shirt, shorts, hair...).
+// Hair styles, hats, skirts, sunglasses and things people carry are parts of that one mesh, which each person shows
+// or hides. People walk alone, as couples and families, and with dogs; they stop to look at the boats or to chat.
+var peds = [], dogs = [], pedBox = null, pedBlocked = [], crowd = null, dogCrowd = null, leash = null;
 function pedOK(x, y) { // main docks, gangways, or the riverwalk strip along the railing (not the fingers or the street)
   for (var i = 0; i < pedWalk.length; i++) if (inPoly(x, y, pedWalk[i])) return true;
   if (x < pedBox[0] || x > pedBox[2]) return false;
@@ -1668,115 +1669,410 @@ function pedOK(x, y) { // main docks, gangways, or the riverwalk strip along the
   for (var k = 0; k < pedBlocked.length; k++) if (inPoly(x, y, pedBlocked[k])) return false;
   return true;
 }
+function smooth01(a, b, x) { var t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+
+// ---- GPU side: bone matrices and per-person colors live in float textures that the vertex shader reads ----
+var crowdIds = 0;
+function skinCrowd(geo, nBones, nInst, nRegions) {
+  var id = ++crowdIds, NR = nRegions;
+  var boneData = new Float32Array(nBones * 16 * nInst), boneTex = new THREE.DataTexture(boneData, nBones * 4, nInst, THREE.RGBAFormat, THREE.FloatType);
+  var colData = new Float32Array((NR + 1) * 4 * nInst), colTex = new THREE.DataTexture(colData, NR + 1, nInst, THREE.RGBAFormat, THREE.FloatType);
+  [boneTex, colTex].forEach(function (t) { t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; });
+  var pars = 'uniform highp sampler2D crowdBones;\nuniform highp sampler2D crowdCols;\nattribute vec2 aBone;\nattribute float aW;\nattribute float aRegion;\nattribute float aVar;\n' +
+    'mat4 crowdBone(float b) { int x = int(b + 0.5) * 4; return mat4(texelFetch(crowdBones, ivec2(x, gl_InstanceID), 0), texelFetch(crowdBones, ivec2(x + 1, gl_InstanceID), 0),' +
+    ' texelFetch(crowdBones, ivec2(x + 2, gl_InstanceID), 0), texelFetch(crowdBones, ivec2(x + 3, gl_InstanceID), 0)); }\n';
+  var skin = 'int crowdMask = int(texelFetch(crowdCols, ivec2(' + NR + ', gl_InstanceID), 0).r + 0.5);\n' +
+    'bool crowdHide = aVar > 0.5 && ((crowdMask >> int(aVar + 0.5)) & 1) == 0;\n' +
+    'mat4 crowdM = mat4(0.0);\n' +
+    'if (!crowdHide) { crowdM = crowdBone(aBone.x); if (aW > 0.001) crowdM = crowdM * (1.0 - aW) + crowdBone(aBone.y) * aW; }\n';
+  var place = 'transformed = crowdHide ? vec3(0.0, -100000.0, 0.0) : (crowdM * vec4(transformed, 1.0)).xyz;\n';
+  function hook(sh, lit) {
+    sh.uniforms.crowdBones = { value: boneTex }; sh.uniforms.crowdCols = { value: colTex };
+    var v = sh.vertexShader.replace('#include <common>', '#include <common>\n' + pars + (lit ? 'varying vec4 vCrowdCol;\n' : ''));
+    if (lit) v = v.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n' + skin + 'objectNormal = mat3(crowdM) * objectNormal;\n')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + place + 'vCrowdCol = texelFetch(crowdCols, ivec2(int(aRegion + 0.5), gl_InstanceID), 0);\n');
+    else v = v.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + skin + place);
+    sh.vertexShader = v;
+    if (lit) sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vCrowdCol;\n')
+      .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( diffuse * vCrowdCol.rgb, opacity );')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = vCrowdCol.a;');
+  }
+  var mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, side: THREE.DoubleSide });
+  mat.onBeforeCompile = function (sh) { hook(sh, true); }; mat.customProgramCacheKey = function () { return 'crowd' + id; };
+  var depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+  depth.onBeforeCompile = function (sh) { hook(sh, false); }; depth.customProgramCacheKey = function () { return 'crowdDepth' + id; };
+  var mesh = new THREE.InstancedMesh(geo, mat, nInst);
+  mesh.customDepthMaterial = depth; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.count = 0;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(mesh);
+  var col = new THREE.Color();
+  return {
+    mesh: mesh,
+    bone: function (i, b, m) { m.toArray(boneData, (i * nBones + b) * 16); },
+    color: function (i, region, hex, rough) { col.set(hex); var o = (i * (NR + 1) + region) * 4; colData[o] = col.r; colData[o + 1] = col.g; colData[o + 2] = col.b; colData[o + 3] = rough; },
+    mask: function (i, bits) { colData[(i * (NR + 1) + NR) * 4] = bits; },
+    colorsDone: function () { colTex.needsUpdate = true; },
+    flush: function () { boneTex.needsUpdate = true; mesh.instanceMatrix.needsUpdate = true; }
+  };
+}
+
+// ---- geometry for skinned figures: parts that know their bones, color region and variant ----
+function cleanGeo(g) { Object.keys(g.attributes).forEach(function (k) { if (k !== 'position') g.deleteAttribute(k); }); return mergeVertices(g, 1e-4); }
+function SkinBuilder() { this.P = []; this.N = []; this.B = []; this.W = []; this.R = []; this.V = []; this.I = []; }
+SkinBuilder.prototype.add = function (g, region, variant, bones) { // bones: [b0, b1, share of b1] for the whole part, or per vertex in g.userData.bw
+  if (!g.index) g = mergeVertices(g);
+  g.computeVertexNormals();
+  var p = g.attributes.position, n = g.attributes.normal, ix = g.index.array, map = new Int32Array(p.count).fill(-1), bw = g.userData.bw;
+  for (var t = 0; t < ix.length; t++) {
+    var v = ix[t];
+    if (map[v] < 0) { // only vertices a triangle uses
+      map[v] = this.P.length / 3;
+      this.P.push(p.getX(v), p.getY(v), p.getZ(v)); this.N.push(n.getX(v), n.getY(v), n.getZ(v));
+      var b = bw ? bw[v] : bones; this.B.push(b[0], b[1]); this.W.push(b[2] || 0); this.R.push(region); this.V.push(variant || 0);
+    }
+    this.I.push(map[v]);
+  }
+  return this;
+};
+SkinBuilder.prototype.build = function () {
+  var g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(this.P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(this.N, 3));
+  g.setAttribute('aBone', new THREE.Float32BufferAttribute(this.B, 2));
+  g.setAttribute('aW', new THREE.Float32BufferAttribute(this.W, 1));
+  g.setAttribute('aRegion', new THREE.Float32BufferAttribute(this.R, 1));
+  g.setAttribute('aVar', new THREE.Float32BufferAttribute(this.V, 1));
+  g.setIndex(this.I);
+  return g;
+};
+// A tube through cross-sections. rings: { c: [x, y, z], a, b, p (squareness: 2 = ellipse), bw }; plane 'xz' = level
+// rings (a across, b front to back), 'xy' = upright rings for parts that run front to back. caps: 1 start, 2 end, 3 both.
+function loftGeo(rings, seg, plane, caps) {
+  var pos = [], bw = [], idx = [], n = seg || 14;
+  rings.forEach(function (r) {
+    var e = 2 / (r.p || 2);
+    for (var k = 0; k < n; k++) {
+      var t = k / n * Math.PI * 2, ct = Math.cos(t), st = Math.sin(t);
+      var u = r.a * Math.sign(ct) * Math.pow(Math.abs(ct), e), v = r.b * Math.sign(st) * Math.pow(Math.abs(st), e);
+      if (plane === 'xy') pos.push(r.c[0] + u, r.c[1] + v, r.c[2]); else pos.push(r.c[0] + u, r.c[1], r.c[2] + v);
+      bw.push(r.bw);
+    }
+  });
+  function face(a, b, c, out) { // a triangle wound to face along out
+    var ux = pos[b * 3] - pos[a * 3], uy = pos[b * 3 + 1] - pos[a * 3 + 1], uz = pos[b * 3 + 2] - pos[a * 3 + 2];
+    var vx = pos[c * 3] - pos[a * 3], vy = pos[c * 3 + 1] - pos[a * 3 + 1], vz = pos[c * 3 + 2] - pos[a * 3 + 2];
+    var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    if (nx * out[0] + ny * out[1] + nz * out[2] < 0) idx.push(a, c, b); else idx.push(a, b, c);
+  }
+  for (var i = 0; i < rings.length - 1; i++) for (var k = 0; k < n; k++) {
+    var a = i * n + k, b = i * n + (k + 1) % n, c = (i + 1) * n + k, d = (i + 1) * n + (k + 1) % n, rc = rings[i].c;
+    var out = [pos[a * 3] - rc[0], pos[a * 3 + 1] - rc[1], pos[a * 3 + 2] - rc[2]];
+    face(a, b, c, out); face(b, d, c, out);
+  }
+  [[0, caps & 1], [rings.length - 1, caps & 2]].forEach(function (e) {
+    if (!e[1]) return;
+    var i = e[0], r = rings[i], nb = rings[i === 0 ? 1 : i - 1], ci = pos.length / 3;
+    pos.push(r.c[0], r.c[1], r.c[2]); bw.push(r.bw);
+    var out = [r.c[0] - nb.c[0], r.c[1] - nb.c[1], r.c[2] - nb.c[2]];
+    for (var k = 0; k < n; k++) face(ci, i * n + k, i * n + (k + 1) % n, out);
+  });
+  var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.userData.bw = bw;
+  return g;
+}
+// A sphere at c with radii r, or reshaped by shape(x, y, z) -> [x, y, z] (unit-sphere point in, offset out), trimmed to
+// the triangles where keep(x, y, z) holds for all three corners, and turned by rot [x, y, z].
+var BLOB_E = new THREE.Euler(), BLOB_V = new THREE.Vector3();
+function blobGeo(c, r, ws, hs, shape, keep, rot) {
+  var g = cleanGeo(new THREE.SphereGeometry(1, ws || 14, hs || 10)), p = g.attributes.position;
+  if (keep) {
+    var ix = g.index.array, out = [], ok = function (v) { return keep(p.getX(v), p.getY(v), p.getZ(v)); };
+    for (var t = 0; t < ix.length; t += 3) if (ok(ix[t]) && ok(ix[t + 1]) && ok(ix[t + 2])) out.push(ix[t], ix[t + 1], ix[t + 2]);
+    g.setIndex(out);
+  }
+  if (rot) BLOB_E.set(rot[0], rot[1], rot[2]);
+  for (var v = 0; v < p.count; v++) {
+    var x = p.getX(v), y = p.getY(v), z = p.getZ(v), q = shape ? shape(x, y, z) : [x * r[0], y * r[1], z * r[2]];
+    if (rot) { BLOB_V.set(q[0], q[1], q[2]).applyEuler(BLOB_E); q = [BLOB_V.x, BLOB_V.y, BLOB_V.z]; }
+    p.setXYZ(v, c[0] + q[0], c[1] + q[1], c[2] + q[2]);
+  }
+  return g;
+}
+
+// ---- the person: bones, color regions and optional parts ----
+var B_P = 0, B_S = 1, B_H = 2, B_LT = 3, B_LS = 4, B_LF = 5, B_RT = 6, B_RS = 7, B_RF = 8, B_LU = 9, B_LA = 10, B_RU = 11, B_RA = 12;
+var R_SKIN = 0, R_TOP = 1, R_BOTTOM = 2, R_SHOE = 3, R_HAIR = 4, R_HAT = 5, R_EYEW = 6, R_DARK = 7, R_LIP = 8, R_SLV_UP = 9, R_SLV_LO = 10,
+  R_FORE = 11, R_THIGH_LO = 12, R_SHIN = 13, R_GLASS = 14, R_ACC = 15, R_SKIRT = 16, R_ACC2 = 17, NREG = 18;
+var V_M = 1, V_F = 2, V_SHORT = 3, V_LONG = 4, V_PONY = 5, V_BUN = 6, V_CURLY = 7, V_BALDING = 8, V_CAP = 9, V_SUNHAT = 10, V_CAPTAIN = 11,
+  V_SKIRT = 12, V_GLASSES = 13, V_BAG = 14, V_PACK = 15, V_COOLER = 16, V_BEARD = 17, V_PHONE = 18;
+// joints in the rest pose (feet; facing +z, about 5 ft 10 in at scale 1)
+var PJ = { P: [0, 3.0, 0], S: [0, 3.45, 0], H: [0, 5.02, -0.02], LT: [-0.27, 2.95, 0], LS: [-0.28, 1.68, 0], LF: [-0.28, 0.33, -0.02],
+  RT: [0.27, 2.95, 0], RS: [0.28, 1.68, 0], RF: [0.28, 0.33, -0.02], LU: [-0.62, 4.6, 0], LA: [-0.7, 3.74, 0], RU: [0.62, 4.6, 0], RA: [0.7, 3.74, 0] };
+var HC = [0, 5.43, 0]; // middle of the head
+function headPoint(x, y, z, grow, dents) { // unit-sphere direction -> point on the head (grow: offset outward for hair and hats)
+  var lower = smooth01(0.1, -0.95, y);
+  var X = x * (0.315 + grow) * (1 - 0.3 * lower), Y = y * (0.42 + grow), Z = z * (0.365 + grow) * (z > 0 ? 1 - 0.06 * lower : 1 - 0.28 * lower);
+  if (dents && Z > 0.15) { // eye sockets and a brow ridge
+    var dx = Math.abs(X) - 0.115, dy = Y - 0.04, by = Y - 0.105;
+    Z += -0.032 * Math.exp(-(dx * dx + dy * dy) / 0.0025) + 0.014 * Math.exp(-by * by / 0.0009 - dx * dx / 0.012);
+  }
+  return [X, Y, Z];
+}
+function hairKeep(f, s, b) { // hairline: how low the hair comes at the front, the sides and the back (unit-sphere height)
+  return function (x, y, z) {
+    var a = Math.abs(Math.atan2(x, z)), lim = a < 0.9 ? f + (s - f) * smooth01(0.25, 0.9, a) : s + (b - s) * smooth01(1.3, 2.7, a);
+    return y > lim;
+  };
+}
+var TORSO_M = { lo: [[2.78, .2, .15, 0, 2], [2.88, .42, .28, -.01, 2.3], [3.05, .5, .32, -.03, 2.6], [3.25, .51, .31, -.02, 2.7], [3.44, .49, .295, 0, 2.7]],
+  up: [[3.44, .49, .295, 0, 2.7, .25], [3.62, .48, .29, .005, 2.7, .5], [3.85, .5, .3, .01, 2.8, .8], [4.08, .545, .315, .02, 2.9, 1], [4.32, .58, .325, .02, 3, 1],
+    [4.52, .6, .31, 0, 3.2, 1], [4.66, .58, .27, -.01, 3.4, 1], [4.78, .44, .215, -.015, 2.8, 1], [4.87, .21, .155, -.02, 2.2, 1]] };
+var TORSO_F = { lo: [[2.78, .2, .15, 0, 2], [2.88, .44, .29, -.02, 2.3], [3.06, .53, .34, -.04, 2.5], [3.26, .5, .31, -.02, 2.5], [3.46, .43, .27, 0, 2.4]],
+  up: [[3.46, .43, .27, 0, 2.4, .25], [3.64, .41, .255, 0, 2.3, .5], [3.86, .44, .27, .01, 2.4, .8], [4.06, .48, .33, .05, 2.4, 1], [4.22, .5, .34, .05, 2.4, 1],
+    [4.38, .5, .29, .02, 2.6, 1], [4.52, .52, .27, 0, 2.8, 1], [4.64, .5, .24, -.01, 3, 1], [4.75, .38, .2, -.015, 2.6, 1], [4.85, .19, .145, -.02, 2.2, 1]] };
+function personGeometry() {
+  var G = new SkinBuilder(), Hb = [B_H, B_H, 0], Sb = [B_S, B_S, 0], Pb = [B_P, B_P, 0], H = HC[1];
+  function rg(y, a, b, zc, p, bw, x) { return { c: [x || 0, y, zc || 0], a: a, b: b, p: p || 2, bw: bw }; }
+  function head(grow, keep, dents, ws, hs, bump) {
+    return blobGeo(HC, null, ws || 26, hs || 18, function (x, y, z) {
+      var q = headPoint(x, y, z, grow, dents);
+      if (bump) { var k = 1 + bump * Math.sin(x * 17 + 1) * Math.sin(y * 15 + 2) * Math.sin(z * 13 + 3); q[0] *= k; q[1] *= k; q[2] *= k; }
+      return q;
+    }, keep);
+  }
+  // torso: hips in the trousers below the waistband, the shirt above (a man's and a woman's build)
+  [[V_M, TORSO_M], [V_F, TORSO_F]].forEach(function (t) {
+    G.add(loftGeo(t[1].lo.map(function (r) { return rg(r[0], r[1], r[2], r[3], r[4], Pb); }), 16, 'xz', 1), R_BOTTOM, t[0]);
+    G.add(loftGeo(t[1].up.map(function (r) { return rg(r[0], r[1], r[2], r[3], r[4], r[5] >= 1 ? Sb : [B_P, B_S, r[5]]); }), 18, 'xz', 2), R_TOP, t[0]);
+  });
+  // neck, head and face
+  G.add(loftGeo([rg(4.78, .15, .15, -.02, 2, Sb), rg(4.95, .145, .14, -.02, 2, [B_S, B_H, .5]), rg(5.12, .14, .135, -.02, 2, Hb)], 12, 'xz', 0), R_SKIN, 0);
+  G.add(head(0, null, true, 34, 24), R_SKIN, 0, Hb);
+  G.add(blobGeo([0, H - .03, .37], [.04, .085, .055], 10, 8, null, null, [-0.25, 0, 0]), R_SKIN, 0, Hb);  // nose
+  G.add(blobGeo([0, H - .09, .392], [.045, .035, .035], 10, 8), R_SKIN, 0, Hb);
+  G.add(blobGeo([0, H - .183, .328], [.07, .022, .03], 12, 6), R_LIP, 0, Hb);                       // lips
+  G.add(blobGeo([0, H - .208, .322], [.06, .02, .028], 12, 6), R_LIP, 0, Hb);
+  G.add(blobGeo([0, H + .06, .40], [.05, .012, .012], 8, 4), R_GLASS, V_GLASSES, Hb);                 // glasses bridge
+  [-1, 1].forEach(function (sx) {
+    G.add(blobGeo([sx * .115, H + .04, .322], [.05, .042, .032], 10, 8), R_EYEW, 0, Hb);             // eye
+    G.add(blobGeo([sx * .115, H + .038, .352], [.026, .026, .012], 8, 6), R_DARK, 0, Hb);           // iris
+    G.add(blobGeo([sx * .12, H + .11, .338], [.075, .016, .025], 8, 6, null, null, [0, 0, -sx * 0.1]), R_HAIR, 0, Hb); // brow
+    G.add(blobGeo([sx * .31, H, -.02], [.035, .085, .06], 8, 6), R_SKIN, 0, Hb);                     // ear
+    G.add(blobGeo([sx * .12, H + .04, .392], [.078, .052, .018], 12, 8), R_GLASS, V_GLASSES, Hb);    // sunglasses
+    G.add(cleanGeo(new THREE.BoxGeometry(.018, .022, .4).translate(sx * .322, H + .05, .19)), R_GLASS, V_GLASSES, Hb);
+  });
+  // hair styles
+  var shortKeep = hairKeep(.45, .14, -.5), ponyKeep = hairKeep(.45, .1, -.4);
+  G.add(head(.035, shortKeep), R_HAIR, V_SHORT, Hb);
+  G.add(head(.045, hairKeep(.45, -.25, -1.1)), R_HAIR, V_LONG, Hb);
+  G.add(loftGeo([rg(5.47, .34, .2, -.17, 2.2, Hb), rg(5.2, .33, .16, -.22, 2.2, Hb), rg(4.9, .34, .12, -.27, 2.2, [B_H, B_S, .5]), rg(4.62, .3, .07, -.3, 2.2, [B_H, B_S, .8])], 16, 'xz', 2), R_HAIR, V_LONG);
+  [-1, 1].forEach(function (sx) { G.add(loftGeo([rg(5.52, .07, .1, .04, 2, Hb, sx * .29), rg(5.2, .06, .09, .03, 2, Hb, sx * .31), rg(4.98, .045, .06, 0, 2, Hb, sx * .3)], 10, 'xz', 2), R_HAIR, V_LONG); });
+  G.add(head(.03, ponyKeep), R_HAIR, V_PONY, Hb);
+  G.add(loftGeo([rg(5.62, .085, .085, -.36, 2, Hb), rg(5.42, .09, .09, -.47, 2, Hb), rg(5.15, .075, .075, -.5, 2, Hb), rg(4.92, .04, .045, -.47, 2, Hb)], 10, 'xz', 2), R_HAIR, V_PONY);
+  G.add(head(.03, ponyKeep), R_HAIR, V_BUN, Hb);
+  G.add(blobGeo([0, 5.74, -.26], [.14, .12, .13], 12, 8), R_HAIR, V_BUN, Hb);
+  G.add(head(.09, hairKeep(.4, .05, -.45), false, 30, 20, .04), R_HAIR, V_CURLY, Hb);
+  G.add(head(.025, function (x, y, z) { return shortKeep(x, y, z) && y < .45; }), R_HAIR, V_BALDING, Hb);
+  G.add(head(.03, function (x, y, z) { var mouth = Math.abs(x) < .24 && y > -.6 && y < -.3 && z > 0; return (y < -.2 || (Math.abs(x) > .85 && y < .1)) && z > -.4 && !mouth; }), R_HAIR, V_BEARD, Hb);
+  // hats: ball cap, sun hat, yacht captain's cap
+  G.add(head(.06, function (x, y, z) { return y > .22 + .13 * z; }), R_HAT, V_CAP, Hb);
+  G.add(cleanGeo(new THREE.CylinderGeometry(.3, .3, .022, 16, 1, false, -Math.PI / 2, Math.PI).scale(1, 1, 1.35).rotateX(.2).translate(0, H + .15, .2)), R_HAT, V_CAP, Hb);
+  G.add(head(.065, function (x, y) { return y > .12; }), R_HAT, V_SUNHAT, Hb);
+  G.add(cleanGeo(new THREE.LatheGeometry([[.33, 0], [.55, -.05], [.7, -.13], [.71, -.15], [.55, -.075], [.33, -.025]].map(function (q) { return new THREE.Vector2(q[0], q[1]); }), 28).translate(0, H + .16, -.01)), R_HAT, V_SUNHAT, Hb);
+  G.add(loftGeo([rg(H + .12, .345, .385, -.01, 2, Hb), rg(H + .25, .36, .4, -.01, 2, Hb), rg(H + .35, .42, .46, 0, 2.3, Hb), rg(H + .39, .4, .44, 0, 2.3, Hb), rg(H + .41, .2, .22, 0, 2, Hb)], 24, 'xz', 2), R_HAT, V_CAPTAIN);
+  G.add(loftGeo([rg(H + .11, .352, .392, -.01, 2, Hb), rg(H + .21, .358, .398, -.01, 2, Hb)], 24, 'xz', 0), R_DARK, V_CAPTAIN);
+  G.add(cleanGeo(new THREE.CylinderGeometry(.27, .27, .02, 16, 1, false, -Math.PI / 2, Math.PI).scale(1, 1, 1.15).rotateX(.35).translate(0, H + .12, .22)), R_DARK, V_CAPTAIN, Hb);
+  // arms: sleeve top, sleeve bottom (or bare upper arm), forearm and hand, for each build
+  [[V_M, 1, 0], [V_F, .88, -.05]].forEach(function (b) {
+    [-1, 1].forEach(function (side) {
+      var U = side > 0 ? B_RU : B_LU, A = side > 0 ? B_RA : B_LA, k = b[1], dx = b[2], v = b[0];
+      function r(y, x, a, bb, bw, zc) { return { c: [side * (x + dx), y, zc || 0], a: a * k, b: bb * k, p: 2, bw: bw }; }
+      G.add(loftGeo([r(4.72, .56, .11, .12, [B_S, U, .15]), r(4.62, .615, .15, .155, [B_S, U, .5]), r(4.47, .655, .152, .155, [U, U, 0]), r(4.25, .675, .14, .145, [U, U, 0])], 12, 'xz', 1), R_SLV_UP, v);
+      G.add(loftGeo([r(4.25, .675, .14, .145, [U, U, 0]), r(4.0, .69, .125, .13, [U, U, 0]), r(3.82, .695, .112, .118, [U, A, .2]), r(3.74, .7, .106, .112, [U, A, .5])], 12, 'xz', 0), R_SLV_LO, v);
+      G.add(loftGeo([r(3.74, .7, .106, .112, [U, A, .5]), r(3.64, .703, .108, .114, [U, A, .85]), r(3.45, .707, .11, .108, [A, A, 0]), r(3.2, .71, .09, .08, [A, A, 0]), r(2.98, .712, .065, .058, [A, A, 0])], 12, 'xz', 2), R_FORE, v);
+      G.add(blobGeo([side * (.716 + dx), 2.84, .015], [.05 * k, .15 * k, .095 * k], 10, 8), R_SKIN, v, [A, A, 0]);
+      G.add(blobGeo([side * (.685 + dx), 2.92, .075], [.03 * k, .075 * k, .035 * k], 8, 6), R_SKIN, v, [A, A, 0]);
+    });
+  });
+  // legs: upper thigh (trousers), lower thigh (trousers or bare under shorts), shin, and the shoe
+  [-1, 1].forEach(function (side) {
+    var T = side > 0 ? B_RT : B_LT, Sh = side > 0 ? B_RS : B_LS, F = side > 0 ? B_RF : B_LF;
+    function r(y, x, a, b, bw, zc) { return { c: [side * x, y, zc || 0], a: a, b: b, p: 2, bw: bw }; }
+    G.add(loftGeo([r(3.1, .21, .24, .26, [B_P, T, .1]), r(2.92, .255, .25, .265, [B_P, T, .5]), r(2.7, .27, .235, .25, [T, T, 0]), r(2.42, .275, .215, .225, [T, T, 0])], 14, 'xz', 1), R_BOTTOM, 0);
+    G.add(loftGeo([r(2.42, .275, .215, .225, [T, T, 0]), r(2.12, .28, .19, .2, [T, T, 0]), r(1.86, .28, .17, .175, [T, Sh, .15]), r(1.7, .28, .162, .168, [T, Sh, .5])], 14, 'xz', 0), R_THIGH_LO, 0);
+    G.add(loftGeo([r(1.7, .28, .162, .168, [T, Sh, .5]), r(1.58, .28, .158, .168, [T, Sh, .85]), r(1.36, .28, .162, .185, [Sh, Sh, 0], -.02), r(1.08, .28, .138, .148, [Sh, Sh, 0], -.01),
+      r(.74, .28, .1, .105, [Sh, Sh, 0]), r(.5, .28, .085, .09, [Sh, F, .2]), r(.38, .28, .08, .085, [Sh, F, .5])], 14, 'xz', 2), R_SHIN, 0);
+    function s(z, y, a, b) { return { c: [side * .28, y, z], a: a, b: b, p: 2.2, bw: [F, F, 0] }; }
+    G.add(loftGeo([s(-.19, .1, .06, .08), s(-.15, .15, .095, .14), s(-.04, .17, .105, .17), s(.12, .13, .11, .13), s(.28, .1, .105, .1), s(.42, .08, .085, .08), s(.5, .07, .05, .06)], 14, 'xy', 3), R_SHOE, 0);
+  });
+  // a sundress's skirt; things people carry
+  G.add(loftGeo([rg(3.5, .45, .29, 0, 2.3, Pb), rg(3.25, .54, .35, -.02, 2.3, Pb), rg(2.8, .62, .44, 0, 2, Pb), rg(2.3, .68, .52, .02, 2, Pb), rg(1.98, .72, .56, .02, 2, Pb)], 24, 'xz', 0), R_SKIRT, V_SKIRT);
+  var RAb = [B_RA, B_RA, 0], LAb = [B_LA, B_LA, 0];
+  G.add(loftGeo([rg(2.7, .075, .2, .02, 4, RAb, .74), rg(2.62, .085, .21, .02, 4, RAb, .74), rg(2.25, .085, .22, .02, 4, RAb, .74), rg(2.2, .075, .2, .02, 4, RAb, .74)], 16, 'xz', 3), R_ACC, V_BAG);
+  G.add(loftGeo([rg(2.72, .12, .19, .02, 6, LAb, -.74), rg(2.68, .135, .21, .02, 6, LAb, -.74), rg(2.4, .135, .21, .02, 6, LAb, -.74), rg(2.36, .12, .19, .02, 6, LAb, -.74)], 16, 'xz', 3), R_ACC2, V_COOLER);
+  G.add(loftGeo([rg(4.55, .26, .1, -.4, 4, Sb), rg(4.5, .29, .13, -.42, 4, Sb), rg(3.85, .3, .14, -.43, 4, Sb), rg(3.75, .27, .11, -.41, 4, Sb)], 18, 'xz', 3), R_ACC, V_PACK);
+  [-1, 1].forEach(function (sx) {
+    G.add(loftGeo([rg(4.5, .05, .02, -.33, 4, Sb, sx * .26), rg(4.8, .05, .02, -.15, 4, Sb, sx * .27), rg(4.82, .05, .02, .08, 4, Sb, sx * .27), rg(4.55, .05, .02, .33, 4, Sb, sx * .28), rg(4.1, .05, .02, .36, 4, Sb, sx * .29)], 8, 'xz', 0), R_ACC, V_PACK);
+  });
+  G.add(cleanGeo(new THREE.BoxGeometry(.11, .21, .025).translate(.7, 2.76, .11)), R_DARK, V_PHONE, RAb);
+  return G.build();
+}
+
+// ---- the dog: body, head, four legs and a tail ----
+var D_FUR = 0, D_FUR2 = 1, D_DARK = 2, D_COLLAR = 3;
+var DJ = { body: [0, 1.55, 0], head: [0, 1.78, 0.7], FL: [0.17, 1.45, 0.45], FR: [-0.17, 1.45, 0.45], BL: [0.17, 1.45, -0.72], BR: [-0.17, 1.45, -0.72], tail: [0, 1.7, -0.98] };
+function dogGeometry() {
+  var G = new SkinBuilder(), Bb = [0, 0, 0], Hb = [1, 1, 0];
+  function rz(z, y, a, b, bw) { return { c: [0, y, z], a: a, b: b, p: 2, bw: bw || Bb }; }
+  function ry(x, y, z, a, b, bw) { return { c: [x, y, z], a: a, b: b, p: 2, bw: bw }; }
+  G.add(loftGeo([rz(-1.02, 1.62, .1, .12), rz(-.95, 1.6, .2, .22), rz(-.75, 1.57, .25, .27), rz(-.4, 1.52, .25, .27), rz(-.05, 1.53, .26, .3), rz(.3, 1.56, .28, .34),
+    rz(.55, 1.6, .26, .32), rz(.72, 1.68, .2, .24), rz(.82, 1.74, .12, .15)], 16, 'xy', 3), D_FUR, 0);
+  G.add(loftGeo([ry(0, 1.62, .6, .17, .19, Bb), ry(0, 1.9, .8, .15, .16, [0, 1, .5]), ry(0, 2.12, .92, .13, .14, Hb)], 12, 'xz', 0), D_FUR, 0);
+  G.add(loftGeo([ry(0, 1.78, .72, .185, .2, [0, 1, .5]), ry(0, 1.86, .76, .18, .195, [0, 1, .5])], 14, 'xz', 0), D_COLLAR, 0);
+  G.add(blobGeo([0, 2.27, .98], [.19, .18, .21], 14, 10), D_FUR, 0, Hb);
+  G.add(loftGeo([rz(1.0, 2.2, .13, .12, Hb), rz(1.18, 2.16, .1, .095, Hb), rz(1.34, 2.14, .085, .08, Hb), rz(1.42, 2.14, .06, .06, Hb)], 12, 'xy', 2), D_FUR2, 0);
+  G.add(blobGeo([0, 2.17, 1.43], [.05, .04, .03], 8, 6), D_DARK, 0, Hb);
+  [-1, 1].forEach(function (sx) {
+    G.add(blobGeo([sx * .1, 2.33, 1.12], [.03, .03, .02], 8, 6), D_DARK, 0, Hb);
+    G.add(blobGeo([sx * .19, 2.2, .95], [.045, .16, .1], 10, 8, null, null, [0, 0, sx * 0.25]), D_FUR, 0, Hb);
+  });
+  [[.17, .45, 2], [-.17, .45, 3], [.17, -.72, 4], [-.17, -.72, 5]].forEach(function (l) {
+    var x = l[0], z = l[1], b = l[2], back = z < 0;
+    G.add(loftGeo([ry(x, 1.62, z, back ? .12 : .1, back ? .16 : .12, [0, b, .4]), ry(x, 1.38, z, .095, back ? .13 : .11, [b, b, 0]), ry(x, .95, z, .06, .07, [b, b, 0]),
+      ry(x, .5, z, .055, .06, [b, b, 0]), ry(x, .14, z, .05, .055, [b, b, 0])], 10, 'xz', 3), D_FUR, 0);
+    G.add(blobGeo([x, .07, z + .04], [.068, .06, .1], 10, 6), D_FUR2, 0, [b, b, 0]);
+  });
+  G.add(loftGeo([ry(0, 1.7, -.96, .065, .065, [0, 6, .3]), ry(0, 1.9, -1.25, .055, .055, [6, 6, 0]), ry(0, 2.08, -1.5, .03, .03, [6, 6, 0])], 8, 'xz', 2), D_FUR, 0);
+  return G.build();
+}
+
 function buildPeople() {
   if (!pedWalk.length) return;
   var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   pedWalk.forEach(function (p) { p.forEach(function (q) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }); });
   pedBox = [x0 - 60, y0, x1 + 60, y1];
   pedBlocked = blocked.filter(function (p) { var b = bbox(p); return b[2] > pedBox[0] && b[0] < pedBox[2]; });
+  var n = lowPower ? 22 : 44, nd = lowPower ? 2 : 5;
+  crowd = skinCrowd(personGeometry(), 13, n, NREG);
+  dogCrowd = skinCrowd(dogGeometry(), 7, nd, 4);
 
-  // ---- body parts (feet), built facing +z. Limbs hang from their joint at the origin; head parts sit on a neck
-  // pivot; the body parts stand on the ground. A 1.0-scale adult is about 5 ft 9 in.
-  function mg(list) { return mergeGeometries(list.map(function (g) { return strip(g.index ? g.toNonIndexed() : g); }), false); }
-  function cap(r, len, x, y, z, sx, sy, sz, seg) { var g = new THREE.CapsuleGeometry(r, len, 4, seg || 10); g.scale(sx || 1, sy || 1, sz || 1); g.translate(x, y, z); return g; }
-  function ball(r, x, y, z, sx, sy, sz, ws, hs) { var g = new THREE.SphereGeometry(r, ws || 14, hs || 10); g.scale(sx || 1, sy || 1, sz || 1); g.translate(x, y, z); return g; }
-  var thigh = cap(0.215, 1.0, 0, -0.66, 0, 1, 1, 1.05), shin = cap(0.17, 1.02, 0, -0.64, 0, 1, 1, 1.05);
-  var shoe = (function () { var g = new THREE.CapsuleGeometry(0.15, 0.5, 4, 10); g.rotateX(Math.PI / 2); g.scale(1.15, 0.85, 1); g.translate(0, -1.35, 0.14); return g; })();
-  var pelvis = ball(1, 0, 3.0, 0, 0.6, 0.42, 0.4);
-  var torso = new THREE.LatheGeometry([[0, 3.1], [0.5, 3.16], [0.53, 3.45], [0.52, 3.75], [0.57, 4.15], [0.62, 4.5], [0.6, 4.68], [0.46, 4.84], [0.2, 4.93], [0, 4.95]].map(function (q) { return new THREE.Vector2(q[0], q[1]); }), 18);
-  torso.scale(1, 1, 0.62);
-  var upper = cap(0.135, 0.72, 0, -0.45, 0), fore = cap(0.115, 0.72, 0, -0.44, 0), hand = ball(1, 0, -0.98, 0.02, 0.085, 0.16, 0.12, 8, 6);
-  var skirt = new THREE.CylinderGeometry(0.52, 0.78, 1.35, 16, 1, true); skirt.scale(1, 1, 0.78); skirt.translate(0, 2.55, 0);
-  // head on the neck pivot (y 4.92): neck, skull, jaw, nose and ears in skin
-  var neck = new THREE.CylinderGeometry(0.14, 0.16, 0.36, 10); neck.translate(0, 0.08, 0);
-  var head = mg([neck, ball(0.36, 0, 0.47, 0.01, 0.86, 1.08, 0.97, 16, 12), ball(0.25, 0, 0.3, 0.07, 0.95, 0.8, 1),
-    cap(0.045, 0.1, 0, 0.44, 0.33, 1, 1, 1, 6), ball(0.07, -0.31, 0.46, -0.01, 0.5, 1, 0.8, 8, 6), ball(0.07, 0.31, 0.46, -0.01, 0.5, 1, 0.8, 8, 6)]);
-  var eyes = mg([ball(0.042, -0.12, 0.53, 0.315, 1, 0.8, 0.6, 8, 6), ball(0.042, 0.12, 0.53, 0.315, 1, 0.8, 0.6, 8, 6),
-    ball(0.075, -0.12, 0.605, 0.31, 1, 0.22, 0.4, 8, 4), ball(0.075, 0.12, 0.605, 0.31, 1, 0.22, 0.4, 8, 4), ball(0.075, 0, 0.33, 0.3, 1, 0.24, 0.35, 8, 4)]); // eyes, brows and mouth
-  var shades = mg([ball(0.1, -0.12, 0.53, 0.325, 1, 0.62, 0.3, 10, 6), ball(0.1, 0.12, 0.53, 0.325, 1, 0.62, 0.3, 10, 6),
-    (function () { var g = new THREE.BoxGeometry(0.62, 0.03, 0.03); g.translate(0, 0.565, 0.33); return g; })()]);
-  function dome(x, y, z, sx, sy, sz, open, tilt) { // hair or a crown, tipped back so the hairline clears the eyes
-    var g = new THREE.SphereGeometry(0.385, 16, 8, 0, Math.PI * 2, 0, Math.PI * (open || 0.55)); g.scale(sx, sy, sz); g.rotateX(tilt === undefined ? -0.6 : tilt); g.translate(x, y, z); return g;
-  }
-  var hairShort = mg([dome(0, 0.5, -0.025, 0.9, 1.1, 1.02), ball(0.3, 0, 0.42, -0.12, 1.02, 0.85, 0.7, 12, 8)]);
-  var hairLong = mg([dome(0, 0.5, -0.02, 0.92, 1.12, 1.04, 0.6), ball(1, 0, 0.2, -0.17, 0.37, 0.52, 0.2, 12, 8), ball(1, -0.28, 0.25, -0.02, 0.1, 0.4, 0.22, 8, 6), ball(1, 0.28, 0.25, -0.02, 0.1, 0.4, 0.22, 8, 6)]);
-  var pony = mg([dome(0, 0.5, -0.02, 0.9, 1.1, 1.02), (function () { var g = new THREE.CapsuleGeometry(0.085, 0.45, 4, 8); g.rotateX(-0.35); g.translate(0, 0.36, -0.43); return g; })(), ball(0.1, 0, 0.62, -0.35, 1, 1, 1, 8, 6)]);
-  var capHat = mg([dome(0, 0.55, -0.01, 0.95, 0.95, 1.03, 0.5, -0.3), (function () { var g = new THREE.CylinderGeometry(0.24, 0.26, 0.025, 14); g.scale(1, 1, 1.3); g.translate(0, 0.6, 0.36); return g; })()]);
-  var sunHat = mg([dome(0, 0.55, -0.01, 0.97, 1.05, 1.03, 0.5, -0.2), (function () { var g = new THREE.CylinderGeometry(0.62, 0.66, 0.025, 20); g.translate(0, 0.6, 0); return g; })()]);
-
-  var n = lowPower ? 22 : 44;
-  function im(g, count, shadow, rough) {
-    var m = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ roughness: rough || 0.85 }), Math.max(1, count));
-    m.castShadow = shadow !== false; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0; scene.add(m); return m;
-  }
-  pedParts = { thigh: im(thigh, n * 2), shin: im(shin, n * 2), shoe: im(shoe, n * 2, true, 0.6), upper: im(upper, n * 2), fore: im(fore, n * 2), hand: im(hand, n * 2, false, 0.6),
-    pelvis: im(pelvis, n), torso: im(torso, n), skirt: im(skirt, n), head: im(head, n, true, 0.6), eyes: im(eyes, n, false, 0.4), shades: im(shades, n, false, 0.2),
-    hairShort: im(hairShort, n), hairLong: im(hairLong, n), pony: im(pony, n), capHat: im(capHat, n), sunHat: im(sunHat, n) };
-
-  var SHIRT = ['#f4f4f0', '#1f3a5f', '#c0392b', '#2e86c1', '#e8b648', '#5d8a4e', '#7d3c98', '#f0a5a0', '#2a2c30', '#e67e22', '#8fb9d6', '#d9d2c0', '#0e7c7b', '#b03a48', '#ffffff', '#6c8ebf', '#f5e6c8', '#9bc4a8'];
+  var SHIRT = ['#f4f4f0', '#1f3a5f', '#c0392b', '#2e86c1', '#e8b648', '#5d8a4e', '#7d3c98', '#f0a5a0', '#2a2c30', '#e67e22', '#8fb9d6', '#d9d2c0', '#0e7c7b', '#b03a48', '#ffffff', '#6c8ebf', '#f5e6c8', '#9bc4a8', '#ffd1dc', '#3d5a80'];
   var PANTS = ['#2b3a55', '#3b4a63', '#1c1d21', '#c8b58e', '#6b6f74', '#d8cfba', '#4a5d3a', '#7a5c43', '#f2efe6', '#34495e', '#8a9bb0'];
-  var SHORTS = ['#c8b58e', '#2b3a55', '#d8cfba', '#6b8fb5', '#f2efe6', '#4a5d3a', '#b5534a', '#7a8a6e'];
-  var DRESS = ['#d94f5c', '#f2c14e', '#4f9bd9', '#ffffff', '#7fbf7f', '#e48fb5', '#1f3a5f', '#f08a4b', '#3c9d9b'];
-  var SKIN = ['#f2d3bd', '#e8b896', '#d29b74', '#a86f4c', '#7a4c32', '#5a3825', '#f6dcc8', '#c68863'];
-  var HAIR = ['#2a1d14', '#4a3020', '#7a5532', '#b08850', '#d8c08a', '#1a1a1a', '#8a3b1e', '#3a2a20'], GREY = ['#cfcfcf', '#a9a9a9', '#e6e6e6'], DARKHAIR = ['#1a1a1a', '#2a1d14', '#241a14'];
-  var HATS = ['#1f3a5f', '#c0392b', '#f4f4f0', '#e8b648', '#2d5b3a', '#0e2a4a', '#d9c7a0'];
-  var SHOES = ['#f2f2f2', '#2a2a2a', '#7a5232', '#3b5a8a', '#c9b79c', '#5a5a5a', '#e9e3d6'];
-  var col = new THREE.Color(), pick = function (a) { return a[Math.floor(Math.random() * a.length)]; }, chance = function (c) { return Math.random() < c; };
-  function add(mesh, hex) { var k = mesh.count++; mesh.setColorAt(k, col.set(hex)); return k; }
-  var area = pedWalk.map(function (p) { var b = bbox(p); return (b[2] - b[0]) * (b[3] - b[1]); }), total = area.reduce(function (a, b) { return a + b; }, 0);
-  for (var k = 0; k < n; k++) {
-    var x = 0, y = 0, ok = false;
-    for (var t = 0; t < 60 && !ok; t++) {
-      if (k % 3 === 2) { x = pedBox[0] + Math.random() * (pedBox[2] - pedBox[0]); var ys = shoreY(x); y = ys === null ? 0 : ys - 5 - Math.random() * 30; }
+  var SHORTS = ['#c8b58e', '#2b3a55', '#d8cfba', '#6b8fb5', '#f2efe6', '#4a5d3a', '#b5534a', '#7a8a6e', '#e8dcc0'];
+  var DRESS = ['#d94f5c', '#f2c14e', '#4f9bd9', '#ffffff', '#7fbf7f', '#e48fb5', '#1f3a5f', '#f08a4b', '#3c9d9b', '#c9a0dc'];
+  var SKIN = ['#f6dcc8', '#f2d3bd', '#e8b896', '#d9a884', '#c68863', '#a86f4c', '#7a4c32', '#5a3825'];
+  var HAIR = ['#2a1d14', '#4a3020', '#7a5532', '#b08850', '#d8c08a', '#1a1a1a', '#8a3b1e', '#3a2a20', '#c9a86a'], DARKHAIR = ['#1a1a1a', '#2a1d14', '#241a14'], GREY = ['#cfcfcf', '#a9a9a9', '#e6e6e6', '#bdb8b0'];
+  var HATS = ['#1f3a5f', '#c0392b', '#f4f4f0', '#e8b648', '#2d5b3a', '#0e2a4a', '#d9c7a0'], STRAW = ['#e3cf9a', '#d9c08a', '#f2e6c4', '#ffffff'];
+  var SHOES = ['#f2f2f2', '#2a2a2a', '#7a5232', '#3b5a8a', '#c9b79c', '#5a5a5a', '#e9e3d6', '#8b5a2b'];
+  var BAGS = ['#c0392b', '#1f3a5f', '#e8dcc0', '#2d5b3a', '#e67e22', '#5d6d7e'], COOLERS = ['#d62828', '#1d5fa8', '#f4f4f0'];
+  var pick = function (a) { return a[Math.floor(Math.random() * a.length)]; }, chance = function (c) { return Math.random() < c; };
+  var area = pedWalk.map(function (p) { var b = bbox(p); return (b[2] - b[0]) * (b[3] - b[1]); }), total = area.reduce(function (a, b) { return a + b; }, 0), nSpot = 0;
+  function spot() { // somewhere to start: two thirds on the docks, a third on the riverwalk
+    for (var t = 0; t < 80; t++) {
+      var x, y;
+      if (nSpot % 3 === 2) { x = pedBox[0] + Math.random() * (pedBox[2] - pedBox[0]); var ys = shoreY(x); y = ys === null ? 0 : ys - 5 - Math.random() * 30; }
       else { var r = Math.random() * total, j = 0; while (r > area[j] && j < area.length - 1) r -= area[j++]; var b = bbox(pedWalk[j]); x = b[0] + Math.random() * (b[2] - b[0]); y = b[1] + Math.random() * (b[3] - b[1]); }
-      ok = pedOK(x, y) && Math.hypot(x - player.x, y - player.y) > 12;
+      if (pedOK(x, y) && Math.hypot(x - player.x, y - player.y) > 14) { nSpot++; return [x, y]; }
     }
-    if (!ok) continue;
-    // who they are and what they're wearing
-    var child = chance(0.12), older = !child && chance(0.2), fem = chance(0.5);
-    var skin = pick(SKIN), shirt = pick(SHIRT), shoes = pick(SHOES);
-    var dress = fem && !older && chance(0.3), shorts = !dress && chance(child ? 0.7 : 0.45);
-    var legCol = dress ? skin : shorts ? pick(SHORTS) : pick(PANTS), shinCol = dress || shorts ? skin : legCol;
-    if (dress) shirt = pick(DRESS);
-    var sleeves = chance(0.25) ? 'long' : fem && chance(0.25) ? 'none' : 'short';
-    var hairCol = older ? pick(GREY) : SKIN.indexOf(skin) % 8 >= 3 && SKIN.indexOf(skin) !== 6 ? pick(DARKHAIR) : pick(HAIR), q = { thigh: [], shin: [], shoe: [], upper: [], fore: [], hand: [] };
-    for (var sd = 0; sd < 2; sd++) {
-      q.thigh.push(add(pedParts.thigh, legCol)); q.shin.push(add(pedParts.shin, shinCol)); q.shoe.push(add(pedParts.shoe, shoes));
-      q.upper.push(add(pedParts.upper, sleeves === 'none' ? skin : shirt)); q.fore.push(add(pedParts.fore, sleeves === 'long' ? shirt : skin)); q.hand.push(add(pedParts.hand, skin));
-    }
-    q.pelvis = add(pedParts.pelvis, dress ? shirt : legCol); q.torso = add(pedParts.torso, shirt);
-    q.head = add(pedParts.head, skin); q.eyes = -1; q.shades = -1;
-    if (chance(0.35)) q.shades = add(pedParts.shades, '#15171a'); else q.eyes = add(pedParts.eyes, '#2a211c');
-    if (dress) q.skirt = add(pedParts.skirt, shirt);
-    var hat = chance(child ? 0.35 : 0.3), style;
-    if (hat) style = chance(0.7) ? 'capHat' : 'sunHat';
-    else if (fem) style = chance(0.45) ? 'hairLong' : chance(0.6) ? 'pony' : 'hairShort';
-    else style = older && chance(0.35) ? null : 'hairShort';
-    if (style) q[style] = add(pedParts[style], hat ? pick(HATS) : hairCol);
-    if (style === 'capHat' || style === 'sunHat') { if (fem && chance(0.5)) q.hairLong = add(pedParts.hairLong, hairCol); }
-    var s = child ? 0.58 + Math.random() * 0.14 : (fem ? 0.9 : 0.96) + Math.random() * 0.1;
-    peds.push({ x: x, y: y, h: surface(x, y) || LAND_H, dir: Math.random() * 6.283, want: 0, spd: (child ? 3.2 : older ? 2.5 : 2.9) + Math.random() * 1.4, s: s,
-      w: (fem ? 0.92 : 1.02) + Math.random() * 0.14, ph: Math.random() * 6.283, amp: 1, wander: Math.random() * 4, pause: 0, look: 0, hy: 0, hyT: 0, glance: Math.random() * 5, q: q });
-    peds[peds.length - 1].want = peds[peds.length - 1].dir;
+    return null;
   }
-  for (var key in pedParts) if (pedParts[key].instanceColor) pedParts[key].instanceColor.needsUpdate = true;
+  function person(x, y, gid, kind, leader, slot) {
+    var i = peds.length, kid = kind === 'kid', fem = kind === 'f' ? true : kind === 'm' ? false : chance(0.5), older = !kid && chance(0.2);
+    var si = Math.floor(Math.random() * SKIN.length), skin = SKIN[si], darkSkin = si >= 5;
+    var dress = !kid && fem ? chance(older ? 0.12 : 0.28) : kid && fem && chance(0.3);
+    var shorts = !dress && chance(kid ? 0.75 : older ? 0.3 : 0.5), shortShorts = shorts && (kid || fem) && chance(0.5);
+    var sleeves = chance(older ? 0.45 : 0.2) ? 'long' : fem && !kid && chance(0.3) ? 'none' : 'short';
+    var top = dress ? pick(DRESS) : pick(SHIRT), bottom = dress ? top : shorts ? pick(SHORTS) : pick(PANTS);
+    var hair = older ? pick(GREY) : darkSkin ? pick(DARKHAIR) : pick(HAIR), mask = 1 << (fem ? V_F : V_M), style;
+    if (fem) style = darkSkin && chance(0.35) ? V_CURLY : chance(0.4) ? V_LONG : chance(0.5) ? V_PONY : chance(0.5) ? V_BUN : V_SHORT;
+    else style = older && chance(0.45) ? V_BALDING : darkSkin && chance(0.4) ? V_CURLY : older && chance(0.2) ? 0 : V_SHORT;
+    if (style) mask |= 1 << style;
+    if (style !== V_CURLY && chance(kid ? 0.3 : 0.3)) { // a hat
+      var hat = !fem && older && chance(0.4) ? V_CAPTAIN : fem && chance(0.55) ? V_SUNHAT : chance(0.75) ? V_CAP : V_SUNHAT;
+      mask |= 1 << hat;
+      crowd.color(i, R_HAT, hat === V_CAPTAIN ? '#f6f6f2' : hat === V_SUNHAT ? pick(STRAW) : pick(HATS), 0.8);
+      if (style === V_BALDING || style === V_SHORT) mask &= ~(1 << style); // tucked under the hat
+    }
+    if (!fem && !kid && chance(older ? 0.35 : 0.22)) mask |= 1 << V_BEARD;
+    if (chance(kid ? 0.15 : 0.35)) mask |= 1 << V_GLASSES;
+    var phone = !kid && !leader && chance(0.12), carryL = !kid && !fem && !phone && chance(0.07), carryR = !kid && !phone && chance(0.08), pack = chance(kid ? 0.3 : 0.08);
+    if (phone) mask |= 1 << V_PHONE; if (carryL) mask |= 1 << V_COOLER; if (carryR) mask |= 1 << V_BAG; if (pack) mask |= 1 << V_PACK;
+    if (dress) mask |= 1 << V_SKIRT;
+    crowd.mask(i, mask);
+    var lip = new THREE.Color(skin).multiply(new THREE.Color(0.86, 0.6, 0.58)).getHex();
+    [[R_SKIN, skin, 0.55], [R_TOP, top, 0.85], [R_BOTTOM, bottom, 0.85], [R_SHOE, pick(SHOES), 0.5], [R_HAIR, hair, 0.6], [R_EYEW, '#f2efe8', 0.3], [R_DARK, '#1d1714', 0.3],
+      [R_LIP, lip, 0.45], [R_SLV_UP, sleeves === 'none' ? skin : top, 0.85], [R_SLV_LO, sleeves === 'long' ? top : skin, 0.85], [R_FORE, sleeves === 'long' ? top : skin, 0.85],
+      [R_THIGH_LO, dress || shortShorts ? skin : bottom, 0.85], [R_SHIN, dress || shorts ? skin : bottom, 0.85], [R_GLASS, '#0e1012', 0.08], [R_ACC, pick(BAGS), 0.7],
+      [R_SKIRT, top, 0.85], [R_ACC2, pick(COOLERS), 0.4]].forEach(function (c) { crowd.color(i, c[0], c[1], c[2]); });
+    if (!(mask & (1 << V_CAP | 1 << V_SUNHAT | 1 << V_CAPTAIN))) crowd.color(i, R_HAT, '#ffffff', 0.8);
+    var s = kid ? 0.6 + Math.random() * 0.14 : (fem ? 0.9 : 0.96) + Math.random() * 0.09;
+    var p = { x: x, y: y, h: surface(x, y) || LAND_H, dir: Math.random() * 6.283, want: 0, spd: (kid ? 3.4 : older ? 2.6 : 3.0) + Math.random() * 1.2, s: s,
+      w: (fem ? 0.96 : 1.02) + Math.random() * (older ? 0.16 : 0.1), ph: Math.random() * 6.283, amp: 0, wander: Math.random() * 4, pause: 0, look: 0, chat: false,
+      hy: 0, hyT: 0, hp: 0, glance: Math.random() * 5, gid: gid, leader: leader, slot: slot || 0, kid: kid, phone: phone, carryL: carryL, carryR: carryR, dog: null,
+      gestT: 0, gestK: 0, pointT: 0, pointK: 0, sideW: chance(0.5) ? 1 : -1, seed: Math.random() * 100, hand: new THREE.Vector3(), gsize: 1 };
+    if (phone) p.spd *= 0.8;
+    if (leader) { p.dir = leader.dir; p.spd = leader.spd; leader.gsize++; }
+    p.want = p.dir; peds.push(p); return p;
+  }
+  var gid = 0;
+  while (peds.length < n) {
+    var at = spot(); if (!at) break;
+    var size = Math.min(n - peds.length, chance(0.5) ? 1 : chance(0.7) ? 2 : 3 + (chance(0.4) ? 1 : 0)), family = size > 2 || (size === 2 && chance(0.3));
+    var L = person(at[0], at[1], ++gid, size > 1 ? (chance(0.5) ? 'f' : 'm') : 'any', null, 0);
+    for (var k = 1; k < size; k++) person(at[0], at[1], gid, family && k >= (size > 2 ? 2 : 1) ? 'kid' : k === 1 ? (L.sideW > 0 ? 'm' : 'f') : 'any', L, k === 1 ? 1 : k === 2 ? -1 : 2);
+  }
+  // dog walkers: grown-ups walking alone or leading their group, a free right hand
+  var DOGS = [['#d8b47a', '#ecd7b0'], ['#1c1a18', '#2e2a27'], ['#5a3a24', '#6e4a30'], ['#c58a3e', '#e2b878'], ['#f1ece2', '#ffffff'], ['#8a6a4a', '#f0e6d6'], ['#6b6b6b', '#d9d9d9']];
+  peds.filter(function (p) { return !p.leader && !p.kid && !p.phone && !p.carryR; }).slice(0, nd).forEach(function (o) {
+    var i = dogs.length, c = pick(DOGS);
+    [[D_FUR, c[0], 0.85], [D_FUR2, c[1], 0.85], [D_DARK, '#141110', 0.3], [D_COLLAR, pick(['#d62828', '#1d5fa8', '#2a9d8f', '#e76f51', '#ff69b4']), 0.5]].forEach(function (q) { dogCrowd.color(i, q[0], q[1], q[2]); });
+    var d = { owner: o, x: o.x, y: o.y, h: o.h, dir: o.dir, ph: 0, amp: 0, s: 0.8 + Math.random() * 0.32, hp: 0, hy: 0, wag: 0.4, roam: 0, rx: 0, ry: 0, side: chance(0.5) ? 1 : -1,
+      seed: Math.random() * 100, collar: new THREE.Vector3() };
+    o.dog = d; o.spd = Math.min(o.spd, 3.3); dogs.push(d);
+  });
+  crowd.mesh.count = peds.length; dogCrowd.mesh.count = dogs.length; crowd.colorsDone(); dogCrowd.colorsDone();
+  var lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(Math.max(1, dogs.length) * 8 * 6), 3));
+  leash = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x7a1c1c })); leash.frustumCulled = false; scene.add(leash);
 }
-var PM = new THREE.Matrix4(), PL = new THREE.Matrix4(), PA = new THREE.Matrix4(), PB = new THREE.Matrix4(), PH = new THREE.Matrix4(), PV = new THREE.Vector3(),
-  PQ = new THREE.Quaternion(), PS = new THREE.Vector3(), PE = new THREE.Euler(), PY = new THREE.Vector3(0, 1, 0);
+
+// ---- moving about ----
 function pedAngle(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
+var GC = {};
 function people(dt) {
-  if (!pedParts) return;
-  var P = pedParts, la = 5 / S, side = 2.4 / S;
-  for (var i = 0; i < peds.length; i++) {
-    var p = peds[i], slow = 1, fx = Math.sin(p.dir), fy = Math.cos(p.dir);
-    if (p.pause > 0) {
-      p.pause -= dt; p.want = p.look;
-      if (p.pause <= 0) p.want = p.dir + (Math.random() < 0.5 ? 1.2 : -1.2);
+  if (!crowd) return;
+  var la = 5 / S, side = 2.4 / S, i, p;
+  GC = {}; // each group's middle, for facing each other while chatting
+  for (i = 0; i < peds.length; i++) { p = peds[i]; var g = GC[p.gid] || (GC[p.gid] = { x: 0, y: 0, n: 0 }); g.x += p.x; g.y += p.y; g.n++; }
+  for (i = 0; i < peds.length; i++) {
+    p = peds[i];
+    var slow = 1, fx = Math.sin(p.dir), fy = Math.cos(p.dir), L = p.leader, spd = p.spd, gc = GC[p.gid];
+    if (L) { // walking with someone: keep beside them (or behind on a narrow dock), stop when they stop
+      spd = L.spd;
+      if (L.pause > 0) { p.pause = L.pause; p.chat = L.chat; p.look = L.chat ? Math.atan2(gc.x / gc.n - p.x, gc.y / gc.n - p.y) : L.look; p.want = p.look; }
+      else {
+        p.pause = 0; p.chat = false;
+        var lfx = Math.sin(L.dir), lfy = Math.cos(L.dir), sl = p.slot === 2 ? 0 : p.slot;
+        var tx = L.x + lfy * sl * 2.1 / S - (p.slot === 2 ? lfx * 2.4 / S : 0), ty = L.y - lfx * sl * 2.1 / S - (p.slot === 2 ? lfy * 2.4 / S : 0);
+        if (!pedOK(tx, ty)) { tx = L.x - lfx * 2.4 * Math.abs(p.slot) / S; ty = L.y - lfy * 2.4 * Math.abs(p.slot) / S; }
+        var ex = (tx - p.x) * S, ey = (ty - p.y) * S, ed = Math.hypot(ex, ey);
+        if (ed > 14) { p.x = L.x; p.y = L.y; ed = 0; } // got separated: catch up out of sight
+        p.want = ed > 0.6 ? Math.atan2(ex, ey) : L.dir;
+        slow = ed < 0.3 ? 1 : Math.max(0, Math.min(1.7, 1 + (ex * lfx + ey * lfy) * 0.5));
+        if (L.amp < 0.2 && ed < 1) slow = 0;
+      }
+    } else if (p.pause > 0) {
+      p.pause -= dt;
+      if (p.chat) p.look = Math.atan2(gc.x / gc.n - p.x, gc.y / gc.n - p.y) || p.look;
+      p.want = p.look;
+      if (p.pause <= 0) { p.want = p.dir + (Math.random() < 0.5 ? 1.2 : -1.2); p.chat = false; }
     } else {
       p.wander -= dt;
       if (p.wander <= 0) {
         p.wander = 2 + Math.random() * 5; p.want = p.dir + (Math.random() - 0.5) * 1.2;
-        if (Math.random() < 0.15 && p.h < LAND_H - 0.5) { p.pause = 3 + Math.random() * 9; p.look = p.dir + (Math.random() < 0.5 ? 1.5708 : -1.5708); } // stop and look at the boats
+        if (Math.random() < 0.15 && (p.h < LAND_H - 0.5 || p.gsize > 1)) { // stop to look at the boats, or to chat
+          p.chat = p.gsize > 1 && Math.random() < 0.6;
+          p.pause = p.chat ? 6 + Math.random() * 10 : 3 + Math.random() * 9;
+          p.look = p.chat ? p.dir : p.h > LAND_H - 0.5 ? (Math.random() - 0.5) * 0.8 : p.dir + (Math.random() < 0.5 ? 1.5708 : -1.5708);
+          if (!p.chat && !p.phone && !p.dog && Math.random() < 0.3) p.pointT = 1.5 + Math.random() * 1.5;
+        }
       }
       if (!pedOK(p.x + fx * la, p.y + fy * la)) { // something ahead: the end of the dock, the railing or a wall
         var offs = [0.5, 1, 1.6, 2.3, 3.1416], sg = Math.random() < 0.5 ? 1 : -1, found = false;
@@ -1787,53 +2083,135 @@ function people(dt) {
         if (!found) p.want = p.dir + Math.PI;
         slow = 0.6;
       }
-      // keep off the edges: feel to each side and lean away
-      if (!pedOK(p.x + fy * side, p.y - fx * side)) p.want -= 0.9 * dt; // edge on the right
-      if (!pedOK(p.x - fy * side, p.y + fx * side)) p.want += 0.9 * dt; // edge on the left
-      // step around other people and the visitor
+      if (!pedOK(p.x + fy * side, p.y - fx * side)) p.want -= 0.9 * dt; // keep off the edges
+      if (!pedOK(p.x - fy * side, p.y + fx * side)) p.want += 0.9 * dt;
+    }
+    if (p.pause <= 0) { // step around other people (not your own group) and the visitor
       var others = player.fly ? peds.length : peds.length + 1;
       for (var o = 0; o < others; o++) {
-        if (o === i) continue;
+        if (o === i || (o < peds.length && peds[o].gid === p.gid)) continue;
         var ox = o < peds.length ? peds[o].x : player.x, oy = o < peds.length ? peds[o].y : player.y;
         var dx = (ox - p.x) * S, dy = (oy - p.y) * S, d2 = dx * dx + dy * dy;
         if (d2 > 36) continue;
         var ahead = dx * fx + dy * fy; if (ahead <= 0) continue;
-        var cross = dx * fy - dy * fx; // > 0: they're on the right
-        p.want += (cross > 0 ? -1 : 1) * 1.6 * dt;
+        p.want += ((dx * fy - dy * fx) > 0 ? -1 : 1) * 1.6 * dt;
         if (d2 < 6) slow = Math.min(slow, ahead < 1.6 ? 0 : 0.4);
       }
     }
     var diff = pedAngle(p.want - p.dir), turn = 2.4 * dt;
     p.dir += Math.max(-turn, Math.min(turn, diff));
     if (p.pause > 0 || Math.abs(diff) > 2) slow = Math.min(slow, p.pause > 0 ? 0 : 0.3); // stop, or turn around nearly on the spot
-    var v = p.spd * slow * dt, nx = p.x + Math.sin(p.dir) * v / S, ny = p.y + Math.cos(p.dir) * v / S;
+    var v = spd * slow * dt, nx = p.x + Math.sin(p.dir) * v / S, ny = p.y + Math.cos(p.dir) * v / S;
     if (v > 0 && pedOK(nx, ny)) { p.x = nx; p.y = ny; } else v = 0;
-    p.amp += ((v > 0 ? 1 : 0) - p.amp) * Math.min(1, dt * 6);
-    p.ph += v / (2.3 * p.s) * Math.PI;
+    p.amp += ((v > 0 ? 1 : 0) - p.amp) * Math.min(1, dt * 5);
+    p.ph += v / (2.13 * p.s) * Math.PI;
     if (p.amp < 0.05) p.ph = Math.round(p.ph / Math.PI) * Math.PI; // standing: feet together
     var h = surface(p.x, p.y); if (h !== null) p.h += (h - p.h) * Math.min(1, dt * 8);
-    // pose: hips swing the legs and knees bend on the forward swing; arms swing opposite with soft elbows; the head glances around
-    var A = 0.42 * p.amp, sw = Math.sin(p.ph) * A, bob = (Math.abs(Math.cos(p.ph)) * 0.08 * p.amp) * p.s;
+    // where they look, and talking with their hands
     p.glance -= dt;
-    if (p.glance <= 0) { p.glance = 2 + Math.random() * 5; p.hyT = p.pause > 0 ? 0 : Math.random() < 0.4 ? (Math.random() - 0.5) * 1.4 : 0; }
+    if (p.glance <= 0) { p.glance = 1.5 + Math.random() * 4; p.hyT = p.phone ? 0 : p.chat ? (Math.random() - 0.5) * 0.8 : Math.random() < 0.4 ? (Math.random() - 0.5) * 1.3 : 0; }
     p.hy += (p.hyT - p.hy) * Math.min(1, dt * 3);
-    PM.compose(PV.set(wx(p.x), p.h + bob, wz(p.y)), PQ.setFromAxisAngle(PY, p.dir), PS.set(p.s * p.w, p.s, p.s * p.w));
-    var kL = 0.06 + 0.8 * Math.max(0, Math.cos(p.ph)) * p.amp, kR = 0.06 + 0.8 * Math.max(0, -Math.cos(p.ph)) * p.amp, el = -(0.18 + 0.2 * p.amp);
-    limb(P.thigh, P.shin, P.shoe, p.q.thigh[0], p.q.shin[0], p.q.shoe[0], -0.27, 3.0, -sw - 0.03, kL, 0, 1.3);
-    limb(P.thigh, P.shin, P.shoe, p.q.thigh[1], p.q.shin[1], p.q.shoe[1], 0.27, 3.0, sw - 0.03, kR, 0, 1.3);
-    limb(P.upper, P.fore, P.hand, p.q.upper[0], p.q.fore[0], p.q.hand[0], -0.74, 4.6, sw * 0.8, el, -0.08, 0.92);
-    limb(P.upper, P.fore, P.hand, p.q.upper[1], p.q.fore[1], p.q.hand[1], 0.74, 4.6, -sw * 0.8, el, 0.08, 0.92);
-    P.pelvis.setMatrixAt(p.q.pelvis, PM); P.torso.setMatrixAt(p.q.torso, PM);
-    if (p.q.skirt !== undefined) P.skirt.setMatrixAt(p.q.skirt, PM);
-    PL.makeRotationY(p.hy); PL.setPosition(0, 4.92, 0); PH.multiplyMatrices(PM, PL);
-    for (var hk = 0; hk < HEAD_PARTS.length; hk++) { var nm = HEAD_PARTS[hk], ix = p.q[nm]; if (ix !== undefined && ix >= 0) P[nm].setMatrixAt(ix, PH); }
+    if (p.chat && !p.phone && p.gestT <= 0 && Math.random() < dt * 0.3) p.gestT = 1.2 + Math.random() * 1.8;
+    p.gestT -= dt; p.pointT -= dt;
+    p.gestK += ((p.gestT > 0 ? 1 : 0) - p.gestK) * Math.min(1, dt * 4);
+    p.pointK += ((p.pointT > 0 && p.pause > 0 ? 1 : 0) - p.pointK) * Math.min(1, dt * 4);
+    posePerson(i, p);
   }
-  for (var key in P) P[key].instanceMatrix.needsUpdate = true;
+  for (i = 0; i < dogs.length; i++) { dogUpdate(dogs[i], dt); poseDog(i, dogs[i]); }
+  if (leash && dogs.length) { // each leash sags from the hand to the collar
+    var lp = leash.geometry.attributes.position, w = 0;
+    for (i = 0; i < dogs.length; i++) {
+      var A = dogs[i].owner.hand, B = dogs[i].collar, sag = Math.max(0.12, (6.2 - A.distanceTo(B)) * 0.45);
+      for (var s = 0; s < 8; s++) for (var e = 0; e < 2; e++) {
+        var t = (s + e) / 8; lp.setXYZ(w++, A.x + (B.x - A.x) * t, A.y + (B.y - A.y) * t - sag * 4 * t * (1 - t), A.z + (B.z - A.z) * t);
+      }
+    }
+    lp.needsUpdate = true;
+  }
+  crowd.flush(); dogCrowd.flush();
 }
-var HEAD_PARTS = ['head', 'eyes', 'shades', 'hairShort', 'hairLong', 'pony', 'capHat', 'sunHat'];
-function limb(m1, m2, m3, i1, i2, i3, px, py, r1, r2, rz, len) { // upper part from its joint, lower part from the knee / elbow
-  PL.makeRotationFromEuler(PE.set(r1, 0, rz)); PL.setPosition(px, py, 0); PA.multiplyMatrices(PM, PL); m1.setMatrixAt(i1, PA);
-  PL.makeRotationX(r2); PL.setPosition(0, -len, 0); PB.multiplyMatrices(PA, PL); m2.setMatrixAt(i2, PB); m3.setMatrixAt(i3, PB);
+function dogUpdate(d, dt) {
+  var o = d.owner, fx = Math.sin(o.dir), fy = Math.cos(o.dir), moving = o.amp > 0.3, tx, ty;
+  if (moving) { // trot a little ahead and to one side
+    tx = o.x + (fx * 3.4 + fy * 0.9 * d.side) / S; ty = o.y + (fy * 3.4 - fx * 0.9 * d.side) / S;
+    if (!pedOK(tx, ty)) { tx = o.x + fx * 2.6 / S; ty = o.y + fy * 2.6 / S; }
+  } else { // owner stopped: potter about nearby with the nose down
+    d.roam -= dt;
+    if (d.roam <= 0) { d.roam = 2 + Math.random() * 3; var a = Math.random() * 6.283; d.rx = Math.sin(a) * 3; d.ry = Math.cos(a) * 3; }
+    tx = o.x + d.rx / S; ty = o.y + d.ry / S; if (!pedOK(tx, ty)) { tx = o.x; ty = o.y; }
+  }
+  var dx = (tx - d.x) * S, dy = (ty - d.y) * S, dist = Math.hypot(dx, dy), v = 0;
+  if (dist > 0.4) {
+    var diff = pedAngle(Math.atan2(dx, dy) - d.dir); d.dir += Math.max(-4 * dt, Math.min(4 * dt, diff));
+    v = Math.min(dist * 2.2, moving ? o.spd * 1.8 : 3) * dt * (Math.abs(diff) > 1.5 ? 0.3 : 1);
+    var nx = d.x + Math.sin(d.dir) * v / S, ny = d.y + Math.cos(d.dir) * v / S;
+    if (pedOK(nx, ny)) { d.x = nx; d.y = ny; } else v = 0;
+  } else if (moving) d.dir += pedAngle(o.dir - d.dir) * Math.min(1, dt * 3);
+  var lx = (d.x - o.x) * S, ly = (d.y - o.y) * S, ld = Math.hypot(lx, ly);
+  if (ld > 6) { var kx = o.x + lx / ld * 6 / S, ky = o.y + ly / ld * 6 / S; if (pedOK(kx, ky)) { d.x = kx; d.y = ky; } else { d.x = o.x; d.y = o.y; } } // the leash holds
+  d.amp += ((v > 0.001 ? 1 : 0) - d.amp) * Math.min(1, dt * 6);
+  d.ph += v / (1.1 * d.s) * Math.PI;
+  var h = surface(d.x, d.y); if (h !== null) d.h += (h - d.h) * Math.min(1, dt * 8);
+  d.hp += ((moving ? -0.05 : 0.5) - d.hp) * Math.min(1, dt * 2);
+  d.hy = Math.sin(lifeT * 0.7 + d.seed) * (moving ? 0.15 : 0.5);
+  d.wag = moving ? 0.35 : 0.8;
+}
+
+// ---- posing: bone matrices in the figure's own space, the figure placed by its instance matrix ----
+var BM = [], DM = []; for (var bi = 0; bi < 13; bi++) { BM.push(new THREE.Matrix4()); if (bi < 7) DM.push(new THREE.Matrix4()); }
+var PW = new THREE.Matrix4(), PT = new THREE.Matrix4(), MT = new THREE.Matrix4(), EU = new THREE.Euler(), VJ = new THREE.Vector3(), VK = new THREE.Vector3(),
+  PV = new THREE.Vector3(), PQ = new THREE.Quaternion(), PS = new THREE.Vector3(), PY = new THREE.Vector3(0, 1, 0);
+function jointMat(out, parent, j, x, y, z, order, k) { // turn about joint j (and scale by k), after the parent bone
+  MT.makeRotationFromEuler(EU.set(x, y, z, order || 'XYZ'));
+  if (k && k !== 1) MT.scale(VK.set(k, k, k));
+  VJ.set(j[0], j[1], j[2]).applyMatrix4(MT);
+  MT.setPosition(j[0] - VJ.x, j[1] - VJ.y, j[2] - VJ.z);
+  return parent ? out.multiplyMatrices(parent, MT) : out.copy(MT);
+}
+function posePerson(i, p) {
+  var A = p.amp, ph = p.ph, sn = Math.sin(ph), cs = Math.cos(ph), st = 1 - A, sd = p.sideW;
+  function knee(f) { var c = Math.max(0, Math.cos(f + 0.6)); return A * (0.05 + c * c); }          // bends most early in the swing
+  function ankle(f) { return A * (1.0 * Math.max(0, -Math.sin(f)) * Math.max(0, Math.cos(f)) - 0.18 * Math.pow(Math.max(0, Math.sin(f)), 4)); } // push off, heel strike
+  var thL = -sn * 0.42 * A - st * (sd > 0 ? 0.07 : 0), thR = sn * 0.42 * A - st * (sd < 0 ? 0.07 : 0);  // standing: weight on one leg, the other knee soft
+  var kL = knee(ph) + st * (sd > 0 ? 0.2 : 0.02), kR = knee(ph + Math.PI) + st * (sd < 0 ? 0.2 : 0.02);
+  var aL = -(thL + kL) + ankle(ph), aR = -(thR + kR) + ankle(ph + Math.PI);
+  var dy = Math.max(1.27 * Math.cos(thL) + 1.35 * Math.cos(thL + kL), 1.27 * Math.cos(thR) + 1.35 * Math.cos(thR + kR)) - 2.62; // the straighter leg is on the deck
+  var pYaw = 0.1 * A * sn, pRoll = st * sd * 0.045, shiftX = 0.035 * A * cs + st * sd * 0.05;
+  var sPitch = 0.035 * A + Math.sin(lifeT * 1.7 + p.seed) * 0.012 + (p.phone ? 0.07 : 0), sYaw = -0.17 * A * sn;
+  var aLx = sn * 0.36 * A, aRx = -sn * 0.36 * A, aLz = -0.07, aRz = 0.07;
+  var eL = -(0.12 + A * (0.18 + 0.35 * Math.max(0, -sn))), eR = -(0.12 + A * (0.18 + 0.35 * Math.max(0, sn)));
+  if (p.carryL) { aLx *= 0.25; aLz = -0.2; eL = -0.06; }
+  if (p.carryR) { aRx *= 0.3; aRz = 0.16; eR = -0.08; }
+  if (p.dog) { aRx = -0.3 + aRx * 0.2; aRz = 0.1; eR = -0.55; }
+  if (p.phone) { aRx = -0.42; aRz = 0.14; eR = -1.45; }
+  var g = p.gestK, q = p.pointK;
+  if (g > 0.01) { var wv = Math.sin(lifeT * 3.1 + p.seed) * 0.18; aRx += (-0.45 + wv - aRx) * g; aRz += (0.2 - aRz) * g; eR += (-1.25 + wv - eR) * g; }
+  if (q > 0.01) { aRx += (-1.35 - aRx) * q; aRz += (0.1 - aRz) * q; eR += (-0.05 - eR) * q; }
+  var hPitch = (p.phone ? 0.34 : 0.02) + (p.kid ? -0.06 : 0), hYaw = p.hy - sYaw - pYaw;
+  PW.compose(PV.set(wx(p.x), p.h, wz(p.y)), PQ.setFromAxisAngle(PY, p.dir), PS.set(p.s * p.w, p.s, p.s * p.w));
+  PW.multiply(PT.makeTranslation(shiftX, dy, 0));
+  crowd.mesh.setMatrixAt(i, PW);
+  jointMat(BM[B_P], null, PJ.P, 0, pYaw, pRoll);
+  jointMat(BM[B_S], BM[B_P], PJ.S, sPitch, sYaw, -pRoll * 0.7);
+  jointMat(BM[B_H], BM[B_S], PJ.H, hPitch, hYaw, 0, 'YXZ', p.kid ? 1.22 : 1);
+  jointMat(BM[B_LT], BM[B_P], PJ.LT, thL, 0, -pRoll); jointMat(BM[B_LS], BM[B_LT], PJ.LS, kL, 0, 0); jointMat(BM[B_LF], BM[B_LS], PJ.LF, aL, 0, 0);
+  jointMat(BM[B_RT], BM[B_P], PJ.RT, thR, 0, -pRoll); jointMat(BM[B_RS], BM[B_RT], PJ.RS, kR, 0, 0); jointMat(BM[B_RF], BM[B_RS], PJ.RF, aR, 0, 0);
+  jointMat(BM[B_LU], BM[B_S], PJ.LU, aLx, 0, aLz, 'ZXY'); jointMat(BM[B_LA], BM[B_LU], PJ.LA, eL, 0, 0);
+  jointMat(BM[B_RU], BM[B_S], PJ.RU, aRx, 0, aRz, 'ZXY'); jointMat(BM[B_RA], BM[B_RU], PJ.RA, eR, 0, 0);
+  for (var b = 0; b < 13; b++) crowd.bone(i, b, BM[b]);
+  if (p.dog) p.hand.set(0.72, 2.74, 0.06).applyMatrix4(BM[B_RA]).applyMatrix4(PW);
+}
+function poseDog(i, d) {
+  var A = d.amp, sw = Math.sin(d.ph) * 0.55 * A;
+  PW.compose(PV.set(wx(d.x), d.h - Math.abs(Math.cos(d.ph)) * 0.035 * A * d.s, wz(d.y)), PQ.setFromAxisAngle(PY, d.dir), PS.setScalar(d.s));
+  dogCrowd.mesh.setMatrixAt(i, PW);
+  jointMat(DM[0], null, DJ.body, 0.02 * A * Math.cos(d.ph * 2), 0, 0);
+  jointMat(DM[1], DM[0], DJ.head, d.hp, d.hy, 0, 'YXZ');
+  jointMat(DM[2], DM[0], DJ.FL, -sw, 0, 0); jointMat(DM[3], DM[0], DJ.FR, sw, 0, 0); // a trot: diagonal legs together
+  jointMat(DM[4], DM[0], DJ.BL, sw, 0, 0); jointMat(DM[5], DM[0], DJ.BR, -sw, 0, 0);
+  jointMat(DM[6], DM[0], DJ.tail, -0.35, Math.sin(lifeT * 11 + d.seed) * 0.5 * d.wag, 0, 'YXZ');
+  for (var b = 0; b < 7; b++) dogCrowd.bone(i, b, DM[b]);
+  d.collar.set(0, 1.84, 0.8).applyMatrix4(DM[1]).applyMatrix4(PW);
 }
 
 // ---------- audio ----------
@@ -2281,7 +2659,7 @@ function start() {
     $('dwWhere').textContent = '';
     paintFly();
     loop();
-    window.dockWalk = { peds: function () { return peds; }, train: function () { return train; }, AU: AU, gulls: gulls, fishes: fishes, spawnMullet: spawnMullet, player: player, goToSlip: goToSlip, surface: surface, slips: slips, renderer: renderer, scene: scene, camera: camera, update: update, setFly: setFly, groundAt: groundAt };
+    window.dockWalk = { peds: function () { return peds; }, dogs: function () { return dogs; }, crowd: function () { return crowd; }, train: function () { return train; }, AU: AU, gulls: gulls, fishes: fishes, spawnMullet: spawnMullet, player: player, goToSlip: goToSlip, surface: surface, slips: slips, renderer: renderer, scene: scene, camera: camera, update: update, setFly: setFly, groundAt: groundAt };
   }).catch(function () { $('dwWhere').textContent = 'Couldn’t load the marina map. Please refresh to try again.'; });
 }
 start();
