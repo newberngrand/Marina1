@@ -67,9 +67,18 @@
         return;
       }
       $('reviewList').innerHTML = html + reviews.map(draftCard).join('') + list.map(fileCard).join('');
+      mountAttachments($('reviewList'));
       reviews.forEach(function (x, i) { if (openReader[x.id]) showReader(i, false); });
       // Fully approved but not yet published (e.g. the browser closed mid-way): publish now.
       reviews.forEach(function (x) { if (x.board_size && x.approved_count >= x.board_size) publishDraft(x); });
+    });
+  }
+
+  // Photos and documents attached to minutes: board members can add or remove them at any stage.
+  function mountAttachments(root) {
+    root.querySelectorAll('[data-mn-attach-draft],[data-mn-attach-doc]').forEach(function (el) {
+      MinutesAttach.mount(el, sb, { draftId: el.getAttribute('data-mn-attach-draft') || null,
+        documentId: el.getAttribute('data-mn-attach-doc') || null, canEdit: true });
     });
   }
 
@@ -102,6 +111,7 @@
         (x.is_owner || me.is_admin ? '<button type="button" class="btn-sm btn-danger" data-del-review="' + i + '" title="' + (x.is_owner ? 'You wrote these minutes, so you can delete them' : 'As an admin you can delete these minutes') + '">Delete</button>' : '') +
       '</div>' +
       '<div class="review-reader" id="rd-' + i + '" hidden></div>' +
+      '<div class="review-attach" data-mn-attach-draft="' + D.esc(x.id) + '"></div>' +
     '</div>';
   }
 
@@ -120,6 +130,7 @@
         (!x.submitted_by || x.submitted_by === me.board_slip || me.is_admin ? '<button type="button" class="btn-sm btn-danger" data-del-upload="' + i + '" title="Delete these minutes">Delete</button>' : '') +
       '</div>' +
       (!x.my_viewed_at && !x.my_approved_at ? '<p class="note" style="margin:6px 0 0">Approve unlocks after you open the minutes.</p>' : '') +
+      '<div class="review-attach" data-mn-attach-doc="' + D.esc(x.id) + '"></div>' +
     '</div>';
   }
 
@@ -421,8 +432,10 @@
         var rows = r.data || [];
         $('publishedList').innerHTML = rows.length ? '<ul class="doc-list">' + rows.map(function (x) {
           return '<li><strong>' + D.esc(x.title) + '</strong>' + (x.doc_date ? ' <span class="note">&middot; Meeting ' + D.esc(D.fmtDay(x.doc_date)) + '</span>' : '') +
-            '<div class="note">Published ' + D.esc(fmtDate(x.published_at)) + '</div></li>';
+            '<div class="note">Published ' + D.esc(fmtDate(x.published_at)) + '</div>' +
+            '<div class="review-attach" data-mn-attach-doc="' + D.esc(x.id) + '"></div></li>';
         }).join('') + '</ul>' : '<p class="note" style="margin:0">No minutes have been published through board review yet.</p>';
+        mountAttachments($('publishedList'));
       });
   }
 

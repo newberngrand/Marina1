@@ -64,6 +64,9 @@
       draft = r.data;
       if (!draft) { $('edStatus').innerHTML = '<p style="margin:0">That draft no longer exists. <a href="board.html">Back to the Board page</a></p>'; return; }
       $('edStatus').hidden = true; $('edApp').hidden = false;
+      // Files can be attached at any stage: draft, under review, or after approval and publishing.
+      $('edAttach').hidden = false;
+      MinutesAttach.mount($('edAttach'), sb, { draftId: draft.id, canEdit: true });
       $('edTitle').value = draft.title; $('edDate').value = draft.meeting_date;
       document.title = draft.title + ' | Minutes Editor';
       if (draft.status === 'returned') {

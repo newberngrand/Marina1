@@ -2381,3 +2381,15 @@ html[data-buttons="square"] { --btn-radius: 3px; }
   .br-card .admin-table td:empty { display: none; }
   .ag-recips td:nth-child(3) select { width: 100%; }
 }
+
+/* Photos and documents attached to minutes */
+.mn-attach { margin-top: 10px; }
+.portal-card.mn-attach { margin-top: 14px; }
+.review-attach { border-top: 1px dashed var(--line); margin-top: 12px; padding-top: 10px; }
+.mn-attach-head { color: var(--navy); margin-bottom: 4px; }
+.mn-attach-list { list-style: none; margin: 4px 0 6px; padding: 0; }
+.mn-attach-list li { padding: 4px 0; }
+.mn-attach-list .doc-link { text-align: left; }
+.mn-attach-add { margin-top: 6px; }
+.mn-attach-slot .note { margin-top: 4px; }
+.mn-attach-slot .mn-attach-list { margin: 2px 0 0 12px; }

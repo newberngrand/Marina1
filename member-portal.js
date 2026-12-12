@@ -329,7 +329,8 @@
       '" data-id="' + D.esc(d.id) + '" data-title="' + D.esc(d.title) + '" data-cat="' + D.esc(d.category) + '">' +
       D.esc(d.title) + '</button>' +
       (d.doc_date ? ' <span class="note">&middot; ' + D.fmtDay(d.doc_date) + '</span>' : '') +
-      (d.description ? '<div class="note">' + D.esc(d.description) + '</div>' : '') + '</li>';
+      (d.description ? '<div class="note">' + D.esc(d.description) + '</div>' : '') +
+      (d.category === 'minutes' ? '<div class="mn-attach-slot" data-attach-doc="' + D.esc(d.id) + '"></div>' : '') + '</li>';
   }
 
   function loadDocs(sb) {
@@ -372,8 +373,18 @@
             '<div class="doc-body">' + inner + '</div></div>';
         }).join('');
         $('portalDocs').innerHTML = '<div class="doc-grid">' + html + '</div>';
+        // Photos and documents attached to published minutes appear under them.
+        if (window.MinutesAttach) {
+          MinutesAttach.forDocuments(sb, docs.filter(function (d) { return d.category === 'minutes'; }).map(function (d) { return d.id; })).then(function (map) {
+            document.querySelectorAll('#portalDocs [data-attach-doc]').forEach(function (el) {
+              var list = map[el.getAttribute('data-attach-doc')];
+              if (list) el.innerHTML = '<div class="note">Attached:</div>' + MinutesAttach.links(list);
+            });
+          });
+        }
         $('portalDocs').addEventListener('click', function (e) {
-          var b = e.target.closest('.doc-link');
+          if (window.MinutesAttach && MinutesAttach.handleClick(sb, e)) return;
+          var b = e.target.closest('.doc-link[data-path]');
           if (b) D.openDocument(sb, b.getAttribute('data-path'), b.getAttribute('data-name'),
             { id: b.getAttribute('data-id'), title: b.getAttribute('data-title'), category: b.getAttribute('data-cat') });
         });
