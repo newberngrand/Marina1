@@ -1107,12 +1107,19 @@
     if (!m) return showErr(err, 'Slip ' + (slip || '?') + ' is not a voting slip for this ballot.');
     if (!choice) return showErr(err, 'Please choose the vote marked on the ballot.');
     if (m.member_class !== 'certificated' && !name) return showErr(err, 'Please type the voter\u2019s name from the ballot.');
-    // Received today: use the current time. An earlier day: noon that day.
-    var received = null;
-    if (day && day !== todayStr()) { var p = day.split('-'); received = new Date(+p[0], +p[1] - 1, +p[2], 12, 0, 0).toISOString(); }
+    // With a time: that day at that time. Without: today = the current time, an earlier day = noon that day.
+    var received = null, time = $('vrPaperTime').value;
+    if (day) {
+      var p = day.split('-'), t = time ? time.split(':') : null;
+      if (t) received = new Date(+p[0], +p[1] - 1, +p[2], +t[0], +t[1], 0).toISOString();
+      else if (day !== todayStr()) received = new Date(+p[0], +p[1] - 1, +p[2], 12, 0, 0).toISOString();
+    }
     var recvDate = received ? new Date(received) : new Date();
+    if (recvDate > new Date(Date.now() + 5 * 60 * 1000)) return showErr(err, 'The date and time received can’t be in the future.');
     if (current.vote_closes_at && recvDate > new Date(current.vote_closes_at) &&
-      !confirm('This ballot was received after voting closed (' + D.fmtWhen(current.vote_closes_at) + '). Record it anyway?')) return;
+      !confirm('The received ' + (time ? 'date and time are' : 'date is') + ' after voting closed (' + D.fmtWhen(current.vote_closes_at) + ').' +
+        (time ? '' : '\n\nIf the ballot was handed in before the close, press Cancel and fill in "Time received".') +
+        '\n\nRecord it anyway?')) return;
     if (!confirm('Record a paper ballot?\n\nSlip ' + slip + (name ? ' \u2013 ' + name : ' \u2013 ' + (m.owner_name || '')) + '\nVote: ' + choice +
       '\nReceived: ' + (received ? D.fmtWhen(received) : 'today') + (file ? '\nWith file: ' + file.name : '') + '\n\nVotes are final once recorded.')) return;
     $('vrPaperSave').disabled = true;
@@ -1127,7 +1134,7 @@
     }).then(function () {
       done.textContent = 'Recorded: slip ' + slip + (name ? ' (' + name + ')' : '') + ' \u2013 ' + choice + (file ? ', with file ' + file.name : '') + '.';
       done.hidden = false;
-      $('vrPaperSlip').value = ''; $('vrPaperName').value = ''; $('vrPaperNote').value = ''; $('vrPaperPhoto').value = '';
+      $('vrPaperSlip').value = ''; $('vrPaperName').value = ''; $('vrPaperNote').value = ''; $('vrPaperPhoto').value = ''; $('vrPaperTime').value = '';
       $('vrPaperChoice').value = '';
       showResults(current); loadEvents();
       $('vrPaperSlip').focus();
