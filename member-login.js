@@ -194,6 +194,17 @@
             '<button type="button" class="member-login-textlink" data-go="login">Back to login</button>' +
           '</form>' +
         '</div>' +
+        '<div data-view="newpw" hidden>' +
+          '<h3>Choose Your Own Password</h3>' +
+          '<p>Welcome! Before you continue, please replace your starting password with one only you know.</p>' +
+          '<form id="memberNewPwForm" class="member-form">' +
+            '<input type="password" id="memberNewPw1" placeholder="New password (at least 8 characters)" autocomplete="new-password" minlength="8" required>' +
+            '<input type="password" id="memberNewPw2" placeholder="Type the new password again" autocomplete="new-password" minlength="8" required>' +
+            '<div class="member-login-error" id="memberNewPwError" hidden></div>' +
+            '<button type="submit" class="btn btn-gold">Save and Continue</button>' +
+            '<button type="button" class="member-login-textlink" id="memberNewPwLogout">Log out instead</button>' +
+          '</form>' +
+        '</div>' +
       '</div>';
     document.body.appendChild(overlay);
     wireModal();
@@ -224,6 +235,34 @@
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && overlay.classList.contains('open')) closeModal(true);
     });
+
+    // Required new password (slip owners still on a starting password).
+    var newPwForm = document.getElementById('memberNewPwForm');
+    newPwForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var p1 = document.getElementById('memberNewPw1').value, p2 = document.getElementById('memberNewPw2').value;
+      var errorEl = document.getElementById('memberNewPwError');
+      showError(errorEl, '');
+      if (p1.length < 8) { showError(errorEl, 'Please use at least 8 characters.'); return; }
+      if (p1 !== p2) { showError(errorEl, 'The two passwords don\'t match. Please type them again.'); return; }
+      setBusy(newPwForm, true);
+      getClient().then(function (sb) { return sb.auth.updateUser({ password: p1 }); }).then(function (res) {
+        if (res.error) {
+          throw new Error(/different from the old/i.test(res.error.message || '') ?
+            'Please choose a password different from your starting one.' : res.error.message);
+        }
+        newPwForm.reset();
+        return trackThen('change_password', { details: { required: true } }).then(function () {
+          var done = pwDone; pwDone = null;
+          overlay.classList.remove('forced');
+          closeModal(false);
+          if (done) done();
+        });
+      }).catch(function (err) {
+        showError(errorEl, err.message || 'Something went wrong. Please try again.');
+      }).then(function () { setBusy(newPwForm, false); });
+    });
+    document.getElementById('memberNewPwLogout').addEventListener('click', function () { logOut(); });
     overlay.querySelectorAll('[data-go]').forEach(function (b) {
       b.addEventListener('click', function () {
         if (b.getAttribute('data-go') === 'forgot') {
@@ -248,15 +287,17 @@
             track('login_failed', { type: 'slip', id: slip, label: slip });
             throw new Error('Incorrect slip or password. Please try again.');
           }
-          return sb.from('members').select('slip, active').eq('slip', slip).maybeSingle().then(function (m) {
+          return sb.from('members').select('slip, active, is_admin, member_class, password_changed_at').eq('slip', slip).maybeSingle().then(function (m) {
             if (!m.data || !m.data.active) {
               return signOutHere(sb).then(function () {
                 throw new Error('This slip\'s member access is not active. Please contact the marina office.');
               });
             }
-            closeModal(false);
             markActive(true);
             return trackThen('login', { type: 'slip', id: slip, label: slip }).then(function () {
+              // Still on the starting password: choose a new one first, then straight in.
+              return needsNewPassword(m.data) ? requireNewPassword() : closeModal(false);
+            }).then(function () {
               if (document.body.hasAttribute('data-member-portal')) window.location.reload();
               else window.location.href = PORTAL_PAGE;
             });
@@ -302,7 +343,29 @@
     showView(view || 'login');
   }
 
+  // Slip owners (not shared cruiser/staff logins, not the board admin account) who have
+  // never chosen their own password must do so before using the member pages.
+  function needsNewPassword(m) {
+    return !!m && m.active && !m.is_admin && (m.member_class || 'certificated') === 'certificated' && !m.password_changed_at;
+  }
+  // Shows the required "choose your own password" screen; resolves once it is saved.
+  var pwDone = null;
+  function requireNewPassword() {
+    return new Promise(function (resolve) {
+      pwDone = resolve;
+      openModal('newpw');
+      overlay.classList.add('forced');
+    });
+  }
+  // Already signed in (e.g. left the screen earlier without choosing): ask again on any page.
+  function checkPasswordRequired(sb, user) {
+    if (/reset-password\.html$/.test(location.pathname)) return;   // that page sets a new password itself
+    sb.from('members').select('active, is_admin, member_class, password_changed_at').eq('user_id', user.id).maybeSingle()
+      .then(function (r) { if (needsNewPassword(r.data)) requireNewPassword(); }).catch(function () {});
+  }
+
   function closeModal(returnHome) {
+    if (overlay && overlay.classList.contains('forced')) return;   // a new password is required first
     if (overlay) overlay.classList.remove('open');
     if (returnHome && document.body.hasAttribute('data-member-portal')) {
       getClient().then(function (sb) { return sb.auth.getSession(); }).then(function (r) {
@@ -487,7 +550,10 @@
         });
         return sb.auth.getSession();
       }).then(function (r) {
-        if (r.data.session) { showSignedIn(r.data.session.user); emailArrival(); }
+        if (r.data.session) {
+          showSignedIn(r.data.session.user); emailArrival();
+          if (window.top === window.self) getClient().then(function (sb) { checkPasswordRequired(sb, r.data.session.user); });
+        }
       }).catch(function () {});
     }
 

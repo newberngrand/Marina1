@@ -49,6 +49,8 @@ Deno.serve(async (req) => {
     const { error } = await admin.auth.admin.updateUserById(m.user_id, { password });
     await admin.from("password_unlocks").delete().eq("user_id", m.user_id);
     if (error) return reply(400, { error: error.message });
+    // A password set for someone else is a starting password: they must choose their own at next login.
+    if (slip !== me.slip) await admin.from("members").update({ password_changed_at: null }).eq("slip", slip);
     console.log(`password set for slip ${slip} by ${me.slip}`);
     await admin.from("activity_log").insert({
       user_id: caller.user.id, slip: me.slip, is_member: true, action: "password_set",

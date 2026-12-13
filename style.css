@@ -231,6 +231,7 @@ nav.main-nav a.active {
   cursor: pointer;
 }
 .member-login-close:hover { color: var(--navy); }
+.member-login-overlay.forced .member-login-close { display: none; }  /* required new password: no way around it */
 .member-form {
   display: flex;
   flex-direction: column;
