@@ -87,7 +87,8 @@
       $('portalSlipsHead').hidden = true;
       $('portalSlipsWrap').hidden = true;
       // Shared logins can't change the password here; an employee with admin rights has their own login and can.
-      if (!m.admin_rights) $('portalPwActions').hidden = true;
+      // LTC / STC passwords are set only by an admin, never from the shared login itself.
+      if (!m.admin_rights || m.member_class === 'ltc' || m.member_class === 'stc') $('portalPwActions').hidden = true;
     }
     $('portalSlipTop').textContent = m.slip;
     $('portalSlip').textContent = 'Slip ' + m.slip;

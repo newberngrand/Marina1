@@ -68,11 +68,13 @@ Deno.serve(async (req) => {
 
   const { data: member } = await admin
     .from("members")
-    .select("slip, owner_name, email, active")
+    .select("slip, owner_name, email, active, member_class")
     .eq("slip", slip)
     .maybeSingle();
 
-  const matched = !!member && member.active && !!member.email &&
+  // Shared LTC / STC logins never get reset links: only an admin can set their password.
+  const shared = member?.member_class === "ltc" || member?.member_class === "stc";
+  const matched = !!member && member.active && !shared && !!member.email &&
     member.email.trim().toLowerCase() === email;
   await admin.from("password_reset_requests").insert({ slip, matched });
   if (!matched) return reply(200, generic);
