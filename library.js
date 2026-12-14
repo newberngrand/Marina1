@@ -78,6 +78,134 @@
     });
   }
   function versionText(v) { return versionHtml(v).then(htmlToText); }
+  function isPdf(v) { return /\.pdf$/i.test(v.file_name || ''); }
+
+  // PDFs: their text is read with pdf.js and rebuilt into paragraphs (a PDF only stores lines of
+  // text at positions on the page). Larger text becomes headings, bullet lines become lists, and
+  // page numbers are dropped. Scanned PDFs are pictures with no text, so they can't be converted.
+  var PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/', pdfLoading = null;
+  function loadPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (!pdfLoading) pdfLoading = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = PDFJS + 'pdf.min.js';
+      s.onload = function () { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.js'; resolve(window.pdfjsLib); };
+      s.onerror = function () { pdfLoading = null; reject(new Error('Couldn’t load the PDF reader. Check your internet connection.')); };
+      document.head.appendChild(s);
+    });
+    return pdfLoading;
+  }
+  function pdfToHtml(blob) {
+    return loadPdfJs().then(function (lib) {
+      return blob.arrayBuffer().then(function (buf) { return lib.getDocument({ data: buf }).promise; });
+    }).then(function (pdf) {
+      var all = [], chain = Promise.resolve();
+      for (var n = 1; n <= pdf.numPages; n++) (function (n) {
+        chain = chain.then(function () { return pdf.getPage(n); }).then(function (pg) {
+          return pg.getTextContent().then(function (tc) { all.push({ items: tc.items, height: pg.view[3] - pg.view[1] }); });
+        });
+      })(n);
+      return chain.then(function () { return pdfItemsToHtml(all); });
+    });
+  }
+  function pdfItemsToHtml(pages) {
+    var lines = [];
+    pages.forEach(function (pgx, pi) {
+      var items = pgx.items, cur = null, start = lines.length;
+      items.forEach(function (it) {
+        if (typeof it.str !== 'string') return;
+        var y = it.transform[5], x = it.transform[4], h = Math.abs(it.transform[3]) || it.height || 0;
+        if (cur && it.str.trim() && Math.abs(cur.y - y) > Math.max(2, Math.min(h, cur.h) * 0.5)) { lines.push(cur); cur = null; }
+        if (!cur) cur = { text: '', y: y, h: 0, page: pi, endX: null };
+        if (cur.text && it.str && !/\s$/.test(cur.text) && !/^\s/.test(it.str) && cur.endX != null && x - cur.endX > h * 0.15) cur.text += ' ';
+        cur.text += it.str;
+        if (it.str.trim()) cur.h = Math.max(cur.h, h);
+        cur.endX = x + (it.width || 0);
+        if (it.hasEOL) { lines.push(cur); cur = null; }
+      });
+      if (cur) lines.push(cur);
+      // Top to bottom (the text order inside a PDF isn't always the reading order), and note which
+      // lines sit in the page's top or bottom margin, where headers and footers go.
+      var mine = lines.splice(start).sort(function (a, b) { return b.y - a.y; });
+      mine.forEach(function (l) { l.edge = l.y > pgx.height * 0.9 || l.y < pgx.height * 0.1; });
+      Array.prototype.push.apply(lines, mine);
+    });
+    // Drop headers and footers: margin lines that repeat on most pages, and page numbers.
+    var seen = {};
+    lines.forEach(function (l) {
+      l.key = l.text.replace(/\s+/g, ' ').trim().replace(/\d+/g, '#');
+      if (l.edge && l.key) (seen[l.key] = seen[l.key] || {})[l.page] = 1;
+    });
+    var need = Math.max(2, Math.ceil(pages.length / 2));
+    lines = lines.filter(function (l) {
+      if (!l.edge) return true;
+      if (/\bpage\s*#\s*(of|\/)\s*#/i.test(l.key)) return false;
+      return !(pages.length > 1 && Object.keys(seen[l.key] || {}).length >= need);
+    });
+    lines = lines.filter(function (l) {
+      l.text = l.text.replace(/\s+/g, ' ').trim();
+      return l.text && !/^(page\s*)?\d{1,4}(\s*(of|\/)\s*\d{1,4})?$/i.test(l.text);
+    });
+    if (lines.reduce(function (s, l) { return s + l.text.length; }, 0) < 20) {
+      throw new Error('This PDF has no text to convert; it’s probably a scanned image. Upload a Word copy instead, or use Write it online and type it in.');
+    }
+    // Body text size: the size most of the text is in. Line spacing: the usual gap between lines.
+    var sizes = {};
+    lines.forEach(function (l) { var k = Math.round(l.h * 2) / 2; sizes[k] = (sizes[k] || 0) + l.text.length; });
+    var body = +Object.keys(sizes).sort(function (a, b) { return sizes[b] - sizes[a]; })[0] || 10;
+    var gaps = [];
+    for (var i = 1; i < lines.length; i++) {
+      var g = lines[i - 1].y - lines[i].y;
+      if (lines[i].page === lines[i - 1].page && g > 0 && g < body * 3) gaps.push(g);
+    }
+    gaps.sort(function (a, b) { return a - b; });
+    var step = gaps.length ? gaps[Math.floor(gaps.length / 2)] : body * 1.3;
+    var lens = lines.filter(function (l) { return Math.abs(l.h - body) < 1; }).map(function (l) { return l.text.length; }).sort(function (a, b) { return a - b; });
+    var full = lens.length ? lens[Math.floor(lens.length * 0.85)] : 80;
+    var BULLET = /^([•●▪◦‣·■]|[-–*](?=\s))\s*/;
+    var NUMBERED = /^(\(?\d{1,3}[.)]|\(?[a-zA-Z][.)]|\(?[ivxIVX]{1,5}[.)]|(Section|Article|ARTICLE|SECTION)\s+[\dIVXivx]+)\s/;
+    var blocks = [], prev = null;
+    lines.forEach(function (l) {
+      var head = l.h >= body * 1.2 && l.text.length < 150;
+      var bullet = BULLET.test(l.text), last = blocks[blocks.length - 1];
+      var gap = prev && prev.page === l.page ? prev.y - l.y : null;
+      var fresh = !last || bullet || NUMBERED.test(l.text);
+      if (!fresh) {
+        if (head !== (last.tag !== 'p' && last.tag !== 'li')) fresh = true;
+        else if (head) fresh = Math.abs(l.h - prev.h) > 1 || gap == null || gap > step * 1.8;
+        else if (gap == null) fresh = /[.!?:;]["”)]?$/.test(last.text);
+        else fresh = gap > step * 1.45 || gap < 0 || (prev.text.length < full * 0.7 && /[.!?:]["”)]?$/.test(prev.text));
+      }
+      if (fresh) blocks.push({ tag: head ? (l.h >= body * 1.45 ? 'h2' : 'h3') : bullet ? 'li' : 'p', text: l.text.replace(BULLET, '') });
+      else if (/[a-z]-$/.test(last.text) && /^[a-z]/.test(l.text)) last.text = last.text.slice(0, -1) + l.text;
+      else last.text += ' ' + l.text;
+      prev = l;
+    });
+    var html = '', inList = false;
+    blocks.forEach(function (b) {
+      if (b.tag === 'li' && !inList) { html += '<ul>'; inList = true; }
+      if (b.tag !== 'li' && inList) { html += '</ul>'; inList = false; }
+      html += '<' + b.tag + '>' + esc(b.text) + '</' + b.tag + '>';
+    });
+    return html + (inList ? '</ul>' : '');
+  }
+  function pdfVersionHtml(v) {
+    return sb.storage.from('library').download(v.storage_path).then(function (r) {
+      if (r.error) throw new Error('Couldn’t read version ' + v.version + ': ' + r.error.message);
+      return pdfToHtml(r.data);
+    });
+  }
+  // Make an editable copy of a PDF version: convert it, and open it in the editor to check and save.
+  function makeEditable(d, v, btn) {
+    var err = $('loError');
+    if (err) showErr(err, '');
+    if (btn) { btn.disabled = true; btn.textContent = 'Converting…'; }
+    return pdfVersionHtml(v).then(function (h) {
+      openEditor(d, { html: h, base: v.version, converted: 'pdf', versionOnly: true });
+    }).catch(function (e) {
+      if (err) showErr(err, e.message || 'Couldn’t convert the PDF.'); else alert(e.message);
+    }).then(function () { if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = 'Make an editable copy'; } });
+  }
   // Longest-common-subsequence diff of two token lists -> [['=', tok], ['-', tok], ['+', tok], ...].
   function lcsDiff(a, b) {
     var n = a.length, m = b.length, i, j;
@@ -350,7 +478,8 @@
       var row = {
         title: $('lnTitle').value.trim(), category: $('lnCat').value, description: $('lnDesc').value.trim(),
         visibility: vis, owner_slip: $('lnOwner').value || null,
-        effective_date: $('lnEffective').value || null, review_by: $('lnReviewBy').value || null
+        effective_date: $('lnEffective').value || null, review_by: $('lnReviewBy').value || null,
+        editable: $('lnEditable').checked
       };
       var newId = null;
       sb.from('lib_docs').insert(row).select('id').single().then(function (r) {
@@ -359,7 +488,12 @@
         return uploadVersion(newId, file, $('lnNote').value);
       }).then(function () {
         $('libNewForm').hidden = true;
-        return load().then(function () { go(newId); });
+        return load().then(function () {
+          go(newId);
+          // Open for editing and it's a PDF: make the editable copy now, for the uploader to check.
+          var nd = byId(newId);
+          if (row.editable && nd && nd.lib_versions[0] && isPdf(nd.lib_versions[0])) makeEditable(nd, nd.lib_versions[0], document.querySelector('[data-act="make-editable"]'));
+        });
       }).catch(function (err) {
         // Don't leave an empty document behind if the file didn't make it.
         if (newId) sb.from('lib_docs').delete().eq('id', newId).then(function () {}, function () {});
@@ -370,7 +504,7 @@
 
   function uploadVersion(docId, file, note, keep) {
     var path = docId + '/' + Date.now() + '-' + safeName(file.name);
-    var ct = /.html$/i.test(file.name) ? 'text/plain;charset=utf-8' : file.type || 'application/octet-stream';
+    var ct = /\.html$/i.test(file.name) ? 'text/plain;charset=utf-8' : file.type || 'application/octet-stream';
     return sb.storage.from('library').upload(path, file, { contentType: ct, upsert: false }).then(function (r) {
       if (r.error) throw new Error('The upload failed: ' + r.error.message);
       return sb.rpc('lib_add_version', { p_doc: docId, p_path: path, p_name: file.name, p_mime: file.type || '', p_size: file.size, p_note: note || '', p_keep_approvals: !!keep });
@@ -433,6 +567,7 @@
         '<dt>Owner</dt><dd>' + esc(d.owner_slip ? personName(d.owner_slip) : 'No one named (reminders go to ' + (d.created_by_name || 'whoever added it') + ')') + '</dd>' +
         '<dt>Effective</dt><dd>' + (d.effective_date ? esc(D.fmtDay(d.effective_date)) : '<span class="note">Not set</span>') + '</dd>' +
         '<dt>Review by</dt><dd>' + (d.review_by ? esc(D.fmtDay(d.review_by)) + (rs === 'overdue' ? ' <span class="lib-tag lib-overdue">Overdue</span>' : rs === 'soon' ? ' <span class="lib-tag lib-soon">Coming up</span>' : '') : '<span class="note">Not set</span>') + '</dd>' +
+        '<dt>Online editing</dt><dd>' + (d.editable ? 'Open &mdash; people can edit it and suggest changes online' : 'Off') + '</dd>' +
         '<dt>Added by</dt><dd>' + esc(d.created_by_name || '') + ' &middot; ' + esc(D.fmtWhen(d.created_at)) + '</dd>' +
       '</dl>' +
       '<div class="portal-actions"><button type="button" class="btn-sm" data-act="edit">Edit details</button></div>' +
@@ -445,6 +580,7 @@
           '<option value="board_admins"' + (d.visibility === 'board_admins' ? ' selected' : '') + '>Board and admins</option></select></label>' : '') +
         '<label>Effective date<input type="date" id="leEffective" value="' + esc(d.effective_date || '') + '"></label>' +
         '<label>Review by<input type="date" id="leReviewBy" value="' + esc(d.review_by || '') + '"></label>' +
+        '<label class="check full"><input type="checkbox" id="leEditable"' + (d.editable ? ' checked' : '') + '> Open for editing online &mdash; people can edit it in their browser and approvers can suggest changes</label>' +
       '</div><div class="member-login-error" id="leError" hidden></div>' +
       '<div class="portal-actions"><button type="submit" class="btn-sm btn-primary-sm">Save</button><button type="button" class="btn-sm" data-act="edit">Cancel</button></div></form>' +
     '</div>';
@@ -459,7 +595,7 @@
         '<div class="portal-actions"><button type="button" class="btn-sm btn-primary-sm" data-respond="approved">Approve</button>' +
         '<button type="button" class="btn-sm" data-respond="changes">Ask for changes</button>' +
         '<button type="button" class="btn-sm btn-danger" data-respond="rejected">Reject</button></div></form>' +
-        (cur && canEditOnline(cur) ? '<p class="note" style="margin:12px 0 0">Want to change the wording? <button type="button" class="btn-sm" data-act="suggest">Suggest edits online</button> Your edits are saved under your name and don’t change the document until someone accepts them.</p>' : '') +
+        (d.editable && cur && canEditOnline(cur) ? '<p class="note" style="margin:12px 0 0">Want to change the wording? <button type="button" class="btn-sm" data-act="suggest">Suggest edits online</button> Your edits are saved under your name and don’t change the document until someone accepts them.</p>' : '') +
         '</div>';
     }
 
@@ -475,10 +611,13 @@
           (v.kept_approvals ? '<tr class="lib-vnote"><td></td><td colspan="3" class="note">Small fix: approvals were kept.</td></tr>' : '');
       }).join('') + '</tbody></table></div>' : '<p class="note">No file yet.</p>') +
       '<div class="lib-compare" id="ldCompare" hidden></div>' +
-      (locked ? '' : '<div class="lib-online">' + (cur
+      (locked ? '' : '<div class="lib-online">' + (!d.editable
+        ? '<span class="note">Not open for editing online. To allow it, tick “Open for editing online” in Edit details.</span>'
+        : cur && isPdf(cur) ? '<button type="button" class="btn-sm btn-primary-sm" data-act="make-editable">Make an editable copy</button> <span class="note">Version ' + cur.version + ' is a PDF, which can’t be edited directly. This converts its text into an editable copy for you to check and save as version ' + (cur.version + 1) + '; the PDF stays as version ' + cur.version + '. Scanned PDFs have no text and can’t be converted.</span>'
+        : cur
         ? (canEditOnline(cur) ? '<button type="button" class="btn-sm btn-primary-sm" data-act="edit-online">Edit online</button> <span class="note">Edit version ' + cur.version + ' in your browser, then save it as a new version or as a suggestion for others to accept.' + (/\.docx$/i.test(cur.file_name) ? ' Word files are converted, so some formatting (headers, footers, page layout) won’t carry over.' : '') + '</span>'
-          : '<span class="note">Online editing works with Word (.docx) and text files. To edit this one online, upload it as a Word file.</span>')
-        : '<button type="button" class="btn-sm btn-primary-sm" data-act="write-online">Write it online</button> <span class="note">Or type the document here instead of uploading a file.</span>') + '</div>') +
+          : '<span class="note">Online editing works with Word (.docx), PDF and text files. To edit this one online, upload it as one of those.</span>')
+        : '<button type="button" class="btn-sm btn-primary-sm" data-act="write-online">Write it online</button> <span class="note">Or type the document here instead of uploading a file.</span>') + '<div class="member-login-error" id="loError" hidden></div></div>') +
       (locked ? '' : '<form class="admin-form lib-sub" id="ldVersion"><div class="admin-grid">' +
         '<label>Upload a new version<input type="file" id="lvFile" required></label>' +
         '<label>What changed (optional)<input type="text" id="lvNote" maxlength="1000"></label></div>' +
@@ -719,6 +858,7 @@
       if (act === 'edit') { $('ldEdit').hidden = !$('ldEdit').hidden; return; }
       if (act === 'edit-online' || act === 'suggest') return editOnline(d, t, act === 'suggest');
       if (act === 'write-online') return openEditor(d, { html: '', base: 0 });
+      if (act === 'make-editable') return makeEditable(d, d.lib_versions[0], t);
       if (act === 'start') {
         t.disabled = true;
         return after(rpc('lib_start_review', { p_doc: d.id }).then(function () { return notify(d.id); }), $('laError'), noticeText);
@@ -757,7 +897,7 @@
       var row = {
         title: $('leTitle').value.trim(), category: $('leCat').value, description: $('leDesc').value.trim(),
         owner_slip: $('leOwner').value || null, effective_date: $('leEffective').value || null,
-        review_by: $('leReviewBy').value || null
+        review_by: $('leReviewBy').value || null, editable: $('leEditable').checked
       };
       if ($('leVis')) {
         row.visibility = $('leVis').value;
@@ -966,22 +1106,23 @@
     var mine = null;
     (d.lib_suggestions || []).forEach(function (s) { if (s.status === 'open' && s.slip === mySlip) mine = s; });
     var owner = (d.owner_slip || d.created_by_slip) === mySlip;
-    var suggestFirst = !!o.base && (o.suggestion || o.preferSuggest || !owner);
+    var suggestFirst = !!o.base && !o.versionOnly && (o.suggestion || o.preferSuggest || !owner);
     var stale = o.suggestion && o.base < d.current_version;
-    var bSuggest = o.base ? '<button type="button" class="btn-sm' + (suggestFirst ? ' btn-primary-sm' : '') + '" data-save="suggest">' +
+    var bSuggest = o.base && !o.versionOnly ? '<button type="button" class="btn-sm' + (suggestFirst ? ' btn-primary-sm' : '') + '" data-save="suggest">' +
       (o.suggestion ? 'Update my suggestion' : mine ? 'Replace my earlier suggestion' : 'Save as a suggestion') + '</button>' : '';
     var bVersion = o.suggestion ? '' : '<button type="button" class="btn-sm' + (suggestFirst ? '' : ' btn-primary-sm') + '" data-save="version">Save as version ' + (d.current_version + 1) + '</button>';
     var o2 = overlay('<div class="lib-overlay-head"><div><strong>Editing: ' + esc(d.title) + '</strong><div class="note">' +
-        (o.suggestion ? 'Your suggested edits to version ' + o.base : o.base ? 'Starting from version ' + o.base : 'New document') + '</div></div>' +
+        (o.versionOnly ? 'Editable copy of version ' + o.base + ' (PDF)' : o.suggestion ? 'Your suggested edits to version ' + o.base : o.base ? 'Starting from version ' + o.base : 'New document') + '</div></div>' +
         '<div class="lib-overlay-btns"><button type="button" class="btn-sm" data-cancel>Close</button></div></div>' +
-      (o.converted ? '<p class="lib-ed-note">Converted from Word so it can be edited here. Text, headings, lists and simple tables come across; headers, footers, page layout and some formatting don’t. Anyone who needs the exact Word layout can still upload a Word file.</p>' : '') +
+      (o.converted === 'pdf' ? '<p class="lib-ed-note">Converted from the PDF. A PDF doesn’t keep paragraphs, lists or tables, so check this against the original (version ' + o.base + ') and fix anything that came out wrong, then save it as version ' + (d.current_version + 1) + '. The PDF stays as version ' + o.base + '. Once saved, people can edit it and suggest changes online.</p>' :
+       o.converted ? '<p class="lib-ed-note">Converted from Word so it can be edited here. Text, headings, lists and simple tables come across; headers, footers, page layout and some formatting don’t. Anyone who needs the exact Word layout can still upload a Word file.</p>' : '') +
       (stale ? '<p class="lib-warn">Version ' + d.current_version + ' was added after you made these edits. If your edits are accepted they replace it, so add anything important from version ' + d.current_version + ' too.</p>' : '') +
       '<div class="lib-ed-body"><textarea id="lxBody"></textarea></div>' +
-      '<div class="admin-form lib-ed-foot"><label class="full">What did you change? (optional)<input type="text" id="lxNote" maxlength="1000" value="' + esc(o.suggestion ? o.suggestion.note : '') + '"></label>' +
+      '<div class="admin-form lib-ed-foot"><label class="full">What did you change? (optional)<input type="text" id="lxNote" maxlength="1000" value="' + esc(o.suggestion ? o.suggestion.note : o.converted === 'pdf' ? 'Editable copy converted from the PDF' : '') + '"></label>' +
       (needsKind(d) && !o.suggestion ? '<div class="lib-ed-kind">' + '<fieldset class="lib-vis lib-kind"><legend>If you save it as a new version, what kind of change is it?</legend>' +
         '<label class="check"><input type="radio" name="lxKind" value="small"> <span><strong>Small fix</strong> &mdash; keep the approvals given so far' + (d.status === 'approved' ? ' (it stays approved)' : '') + '</span></label>' +
         '<label class="check"><input type="radio" name="lxKind" value="big"> <span><strong>Big change</strong> &mdash; ' + (d.status === 'approved' ? 'it needs approving again' : 'everyone must approve again') + '</span></label></fieldset></div>' : '') +
-      '<p class="note" style="margin:8px 0 0">' + (o.base ? 'A suggestion is saved under your name and doesn’t change the document; others can compare it and accept or decline it. ' : '') +
+      '<p class="note" style="margin:8px 0 0">' + (o.base && !o.versionOnly ? 'A suggestion is saved under your name and doesn’t change the document; others can compare it and accept or decline it. ' : '') +
         (o.suggestion ? '' : 'A new version replaces the current one for everyone.') + '</p>' +
       '<div class="member-login-error" id="lxError" hidden></div>' +
       '<div class="portal-actions">' + (suggestFirst ? bSuggest + bVersion : bVersion + bSuggest) + '</div></div>', 'Edit ' + d.title);
