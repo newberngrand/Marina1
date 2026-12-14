@@ -78,6 +78,8 @@
     });
   }
   function versionText(v) { return versionHtml(v).then(htmlToText); }
+  // The latest version of a document open for online editing (not archived) can be edited here.
+  function canEditHere(d, v) { return d.status !== 'archived' && d.editable && v.version === d.current_version && canEditOnline(v); }
   function isPdf(v) { return /\.pdf$/i.test(v.file_name || ''); }
 
   // PDFs: their text is read with pdf.js and rebuilt into paragraphs (a PDF only stores lines of
@@ -616,6 +618,7 @@
           '<td class="note">' + esc(v.uploaded_by_name || '') + '<br>' + esc(D.fmtWhen(v.uploaded_at)) + '</td>' +
           '<td class="lib-vbtns">' + (isOnline(v) ? '<button type="button" class="btn-sm btn-primary-sm" data-view-version="' + v.version + '">Open</button>'
             : '<button type="button" class="btn-sm btn-primary-sm" data-file="' + esc(v.storage_path) + '">Open</button>') +
+            (v.version === d.current_version && canEditHere(d, v) ? '<button type="button" class="btn-sm" data-act="edit-online">Edit</button>' : '') +
             (v.version > 1 && canCompare(v) && prevOf(v) && canCompare(prevOf(v)) ? '<button type="button" class="btn-sm" data-compare="' + v.version + '">Compare with v' + prevOf(v).version + '</button>' : '') + '</td></tr>' +
           (v.kept_approvals ? '<tr class="lib-vnote"><td></td><td colspan="3" class="note">Small fix: approvals were kept.</td></tr>' : '');
       }).join('') + '</tbody></table></div>' : '<p class="note">No file yet.</p>') +
@@ -833,7 +836,10 @@
       if (t.hasAttribute('data-view-version')) {
         var vv = versionByNo(d, +t.getAttribute('data-view-version'));
         t.disabled = true;
-        return versionHtml(vv).then(function (h) { viewHtml(d.title, 'Version ' + vv.version + (vv.uploaded_by_name ? ', by ' + vv.uploaded_by_name : ''), h); })
+        return versionHtml(vv).then(function (h) {
+          viewHtml(d.title, 'Version ' + vv.version + (vv.uploaded_by_name ? ', by ' + vv.uploaded_by_name : ''), h,
+            canEditHere(d, vv) ? function () { openEditor(d, { html: h, base: vv.version }); } : null);
+        })
           .catch(function (err) { alert(err.message); }).then(function () { t.disabled = false; });
       }
       var sid = t.getAttribute('data-sugg-view') || t.getAttribute('data-sugg-compare') || t.getAttribute('data-sugg-accept') ||
@@ -1079,11 +1085,13 @@
   function makePdf(title, html) { return T().toPdf(html, { title: title, org: 'New Bern Grand Marina', footerText: 'Document Library' }); }
 
   // Read-only view in a sandboxed frame (nothing in the document can run), with downloads.
-  function viewHtml(title, sub, html) {
+  // onEdit (optional): offered as "Edit this version" when it's the latest version and can be edited.
+  function viewHtml(title, sub, html, onEdit) {
     var o = overlay('<div class="lib-overlay-head"><div><strong>' + esc(title) + '</strong><div class="note">' + esc(sub) + '</div></div>' +
-      '<div class="lib-overlay-btns"><button type="button" class="btn-sm" data-dl="word">Download for Word</button>' +
+      '<div class="lib-overlay-btns">' + (onEdit ? '<button type="button" class="btn-sm btn-primary-sm" data-edit>Edit this version</button>' : '') +
+      '<button type="button" class="btn-sm" data-dl="word">Download for Word</button>' +
       '<button type="button" class="btn-sm" data-dl="pdf">Download PDF</button>' +
-      '<button type="button" class="btn-sm btn-primary-sm" data-close>Close</button></div></div>' +
+      '<button type="button" class="btn-sm' + (onEdit ? '' : ' btn-primary-sm') + '" data-close>Close</button></div></div>' +
       '<div class="member-login-error" data-err hidden></div><iframe class="lib-view-frame" sandbox title="' + esc(title) + '"></iframe>', title);
     o.el.querySelector('iframe').srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' + DOC_CSS + '</style></head><body>' + html + '</body></html>';
     function key(e) { if (e.key === 'Escape') done(); }
@@ -1094,6 +1102,7 @@
       var b = e.target.closest('button');
       if (!b) return;
       if (b.hasAttribute('data-close')) return done();
+      if (b.hasAttribute('data-edit')) { done(); return onEdit(); }
       if (b.getAttribute('data-dl') === 'word') return downloadWord(title, html);
       b.disabled = true;
       makePdf(title, html).then(function (blob) { saveBlob(blob, fileBase(title) + '.pdf'); })
