@@ -596,7 +596,10 @@
       html += '<div class="portal-card lib-respond"><h3>Your approval</h3>' +
         '<p class="note" style="margin:-4px 0 10px">Open version ' + d.current_version + ' below, then respond.' + (d.review_due ? ' Due ' + esc(D.fmtDay(d.review_due)) + '.' : '') + '</p>' +
         '<form class="admin-form" id="ldRespond"><label class="full">Comment (needed if you ask for changes or reject)<textarea id="lrComment" rows="3" maxlength="4000"></textarea></label>' +
-        '<label class="full">Your marked-up copy (optional) &mdash; e.g. the Word file with your Track Changes. It\u2019s attached to your response and doesn\u2019t replace the document.<input type="file" id="lrMarkup"></label>' +
+        // A marked-up copy only where the document can't be worked on online; otherwise approvers
+        // suggest their wording changes online, on this document.
+        (d.editable && (!cur || canEditOnline(cur) || isPdf(cur)) ? '' :
+        '<label class="full">Your marked-up copy (optional) &mdash; e.g. the Word file with your Track Changes. It\u2019s attached to your response and doesn\u2019t replace the document.<input type="file" id="lrMarkup"></label>') +
         '<div class="member-login-error" id="lrError" hidden></div>' +
         '<div class="portal-actions"><button type="button" class="btn-sm btn-primary-sm" data-respond="approved">Approve</button>' +
         '<button type="button" class="btn-sm" data-respond="changes">Ask for changes</button>' +
@@ -808,7 +811,7 @@
       if (t.hasAttribute('data-respond')) {
         var dec = t.getAttribute('data-respond');
         if (dec === 'rejected' && !confirm('Reject "' + d.title + '"?')) return;
-        var mk = $('lrMarkup').files[0], mkPath = null;
+        var mk = $('lrMarkup') ? $('lrMarkup').files[0] : null, mkPath = null;
         if (mk && mk.size > 50 * 1024 * 1024) return showErr($('lrError'), 'That file is over 50 MB.');
         root.querySelectorAll('[data-respond]').forEach(function (b) { b.disabled = true; });
         var up = mk ? sb.storage.from('library').upload(mkPath = d.id + '/markup/' + (mySlip || 'x') + '-' + Date.now() + '-' + safeName(mk.name), mk,
