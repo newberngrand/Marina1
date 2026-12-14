@@ -327,9 +327,10 @@
 
   function refreshMenuCount() {
     sb.rpc('board_status').then(function (r) {
-      var st = r.data || {}, m = st.minutes_pending || 0, d = st.docs_pending || 0;
+      var st = r.data || {}, m = st.minutes_pending || 0, l = st.lib_pending || 0, d = (st.docs_pending || 0) + l;
       $('minTabCount').textContent = m; $('minTabCount').hidden = !m;
       $('docTabCount').textContent = d; $('docTabCount').hidden = !d;
+      $('libTabCount').textContent = l; $('libTabCount').hidden = !l;
       document.querySelectorAll('.board-nav-link .board-count').forEach(function (b) { b.textContent = m + d; b.hidden = !(m + d); });
     });
   }

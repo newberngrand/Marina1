@@ -73,7 +73,7 @@
       bl.title = n ? n + ' item' + (n > 1 ? 's' : '') + ' waiting for your review' : 'Board of Directors: documents, minutes and agents';
       bl.hidden = false;
       if (!n || document.getElementById('boardAlert')) return;
-      var mn = st.minutes_pending || 0, dn = st.docs_pending || 0, parts = [];
+      var mn = st.minutes_pending || 0, dn = (st.docs_pending || 0) + (st.lib_pending || 0), parts = [];
       if (dn) parts.push('<a href="board.html#documents"><strong>' + dn + ' document' + (dn > 1 ? 's' : '') + '</strong></a>');
       if (mn) parts.push('<a href="board.html#minutes"><strong>' + mn + ' set' + (mn > 1 ? 's' : '') + ' of meeting minutes</strong></a>');
       $('portalMember').insertAdjacentHTML('afterbegin', '<div class="board-alert" id="boardAlert">Board of Directors: ' + parts.join(' and ') +
