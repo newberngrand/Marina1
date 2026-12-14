@@ -8,6 +8,7 @@
 //   { action: "responded", doc_id } -> after the caller responds: emails the sender and owner on a
 //        rejection or request for changes, and when the document is fully approved
 //   { action: "changed", doc_id }   -> after a "small fix" version: tells the approvers what changed
+//   { action: "import_review", review_id } -> (board) moves an open Board page review into the Library
 // pg_cron (header x-cron-token): { action: "remind" } -> approval reminders and "time to review" reminders
 // Board-only documents are never shown or emailed to anyone who isn't on the board.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -92,6 +93,25 @@ Deno.serve(async (req) => {
     return res.ok;
   }
 
+  // Move an open board review (doc_reviews, the older review system) into the Library: copy its
+  // file into the library bucket, then lib_import_review makes the document as the person moving it.
+  async function importReview(reviewId: string, byUid: string) {
+    if (!UUID.test(reviewId)) return reply(400, { error: "Invalid review" });
+    const { data: r } = await db.from("doc_reviews").select("id, storage_path, file_name, mime_type, board, status").eq("id", reviewId).maybeSingle();
+    if (!r || !r.board) return reply(404, { error: "That board review doesn't exist." });
+    if (r.status !== "open") return reply(409, { error: "Only open reviews can be moved into the Library." });
+    const docId = crypto.randomUUID();
+    const safe = String(r.file_name || "document").replace(/[^A-Za-z0-9._-]+/g, "_").slice(-120) || "document";
+    const path = `${docId}/${Date.now()}-${safe}`;
+    const { data: blob, error: de } = await db.storage.from("marina-docs").download(r.storage_path);
+    if (de || !blob) return reply(500, { error: "Couldn't read the review's file: " + (de?.message ?? "unknown error") });
+    const { error: ue } = await db.storage.from("library").upload(path, blob, { contentType: r.mime_type || "application/octet-stream", upsert: false });
+    if (ue) return reply(500, { error: "Couldn't copy the file: " + ue.message });
+    const { error } = await db.rpc("lib_import_review", { p_review: reviewId, p_doc: docId, p_path: path, p_by: byUid });
+    if (error) { await db.storage.from("library").remove([path]); return reply(400, { error: error.message }); }
+    return reply(200, { ok: true, doc_id: docId });
+  }
+
   /* ---------- pg_cron: reminders ---------- */
   if (action === "remind") {
     const { data: sec } = await db.from("review_secrets").select("cron_token").eq("id", 1).single();
@@ -160,6 +180,11 @@ Deno.serve(async (req) => {
   const myName = (me.board_name || String(me.owner_name ?? "").split(",")[0] || mySlip).trim();
   const log = (doc: string, act: string, detail = "") =>
     db.from("lib_history").insert({ doc_id: doc, slip: mySlip, name: myName, action: act, detail });
+
+  if (action === "import_review") {
+    if (!boardSlip) return reply(403, { error: "Only board members can move board reviews into the Library." });
+    return importReview(String(b.review_id ?? ""), caller.user.id);
+  }
 
   const id = String(b.doc_id ?? "");
   if (!UUID.test(id)) return reply(400, { error: "Invalid document" });

@@ -319,7 +319,13 @@
         setupNew();
         var m = /[?&]doc=([0-9a-f-]{36})/i.exec(location.search);
         if (m) openId = m[1];
-        return rpc('lib_people').then(function (p) { people = p || []; return load(); });
+        return rpc('lib_people').then(function (p) { people = p || []; return load(); }).then(function () {
+          // library.html?new=1 (the Board page's upload button): open the add form straight away.
+          if (!openId && /[?&]new=1\b/.test(location.search)) {
+            history.replaceState(null, '', location.pathname);
+            $('libNewBtn').click();
+          }
+        });
       });
     }).catch(function (e) {
       $('libStatus').hidden = false;

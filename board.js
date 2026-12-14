@@ -639,6 +639,11 @@
           '<td>' + (p.decision ? '<span class="badge ' + DECIDED[p.decision][1] + '">' + DECIDED[p.decision][0] + '</span>' + (p.comment ? '<div class="note">' + D.esc(p.comment).replace(/\n/g, '<br>') + '</div>' : '') : '<span class="note">Waiting</span>') + '</td>' +
           '<td>' + (rv.status === 'open' && !p.decision ? '<button type="button" class="btn-sm" data-br-resend="' + p.id + '">Email again</button>' : '') + '</td></tr>';
       }).join('') : '<tr><td colspan="5" class="note">No reviewers yet. Use Edit to choose them.</td></tr>') + '</tbody></table></div>';
+    if (rv.status === 'open' && me.board_slip) {
+      h += '<div class="br-move"><button type="button" class="btn-sm btn-gold" data-br-move="' + i + '">Move to the Document Library</button>' +
+        '<div class="note">Reviews now happen in the Document Library, where documents can be opened for editing online (PDFs get an editable copy), with versions, approvals and reminders. ' +
+        'Moving copies the file there as board only, with the same reviewers and due date, keeps any responses so far in its history, and closes this review so its reminder emails stop.</div></div>';
+    }
     h += '<div class="row-actions" style="margin-top:10px"><button type="button" class="btn-sm" data-br-edit="' + i + '">Edit</button> ' +
       '<button type="button" class="btn-sm" data-br-toggle="' + i + '">' + (rv.status === 'open' ? 'Close review' : 'Reopen') + '</button> ' +
       (rv.created_by_slip === me.board_slip || amAdmin ? '<button type="button" class="btn-sm btn-danger" data-br-del="' + i + '">Delete</button>' : '') + '</div>';
@@ -785,6 +790,15 @@
         b.disabled = true; b.textContent = 'Sending…';
         callFn('review', { action: 'resend', reviewer_id: b.getAttribute('data-br-resend') }).then(function () { b.textContent = 'Sent'; loadReviews(); },
           function (ex) { b.disabled = false; b.textContent = 'Email again'; alert(ex.message); });
+        return;
+      }
+      if ((b = t.closest('[data-br-move]'))) {
+        var mv = brReviews[+b.getAttribute('data-br-move')];
+        if (!confirm('Move "' + mv.title + '" to the Document Library?\n\nIt becomes a board-only Library document with the same reviewers and due date, and this review is closed.')) return;
+        b.disabled = true; b.textContent = 'Moving…';
+        callFn('library', { action: 'import_review', review_id: mv.id }).then(function (r) {
+          location.href = 'library.html?doc=' + encodeURIComponent(r.doc_id);
+        }, function (ex) { b.disabled = false; b.textContent = 'Move to the Document Library'; alert(ex.message); });
         return;
       }
       if ((b = t.closest('[data-br-edit]'))) {
