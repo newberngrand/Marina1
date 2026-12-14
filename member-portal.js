@@ -274,7 +274,7 @@
 
   function loadEvents(sb, m) {
     Promise.all([
-      sb.from('events').select('id, title, summary, event_type, starts_at, ends_at, location, vote_opens_at, vote_closes_at, signup_enabled, signup_closes_at, game_kind, game_prize').eq('active', true),
+      sb.from('events').select('id, title, summary, event_type, starts_at, ends_at, location, vote_opens_at, vote_closes_at, signup_enabled, signup_closes_at, game_kind, game_prize, show_on_calendar').eq('active', true),
       m.is_admin ? Promise.resolve({ data: [] }) : sb.from('votes').select('event_id, slip'),
       m.is_admin ? Promise.resolve({ data: [] }) : sb.rpc('my_slips'),
       m.is_admin ? Promise.resolve({ data: [] }) : sb.from('vote_exclusions').select('event_id, slip'),
@@ -294,7 +294,7 @@
         (res[1].data || []).forEach(function (v) { if (mine[v.slip]) voted[v.event_id] = (voted[v.event_id] || 0) + 1; });
         var isAdmin = m.is_admin;
         var list = r.data || [];
-        if (window.PortalCalendar) PortalCalendar.render($('portalCalendar'), list);
+        if (window.PortalCalendar) PortalCalendar.render($('portalCalendar'), list.filter(function (ev) { return ev.show_on_calendar !== false; }));
         if (!list.length) {
           $('portalEvents').innerHTML = '<p class="note" style="margin:0">No current events right now. Check back soon.</p>';
           return;

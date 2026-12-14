@@ -120,6 +120,7 @@
     document.querySelectorAll('#evAudience input').forEach(function (c) { c.addEventListener('change', updateBallotBox); });
     $('evBallotKind').addEventListener('change', updateBallotBox);
     $('evSignupOn').addEventListener('change', updateBallotBox);
+    $('evCalendar').addEventListener('change', function () { calTouched = true; });
     setupResults();
     setupExclusions();
     setupAttachments();
@@ -211,7 +212,8 @@
             (isVote && ev.vote_test ? ' <span class="badge badge-test">Test</span>' : '') +
             '<div class="note" style="margin-top:4px">' + (ev.audience || ['certificated']).map(function (a) { return CLASS_SHORT[a] || a; }).join(', ') + '</div></td>' +
           '<td>' + (ev.starts_at ? D.esc(D.fmtWhen(ev.starts_at, ev.ends_at)) : (isVote ? '' : '<span class="note">No date</span>')) + voteInfo + '</td>' +
-          '<td>' + (ev.active ? 'Active' : '<span class="inactive">Inactive</span>') + '</td>' +
+          '<td>' + (ev.active ? 'Active' : '<span class="inactive">Inactive</span>') +
+            (ev.show_on_calendar === false ? '<div class="note">Not on calendar</div>' : '') + '</td>' +
           '<td class="row-actions">' +
             (isVote ? '<button type="button" class="btn-sm btn-primary-sm" data-act="results" data-id="' + ev.id + '">Results</button>' : '') +
             (ev.event_type === 'game' ? '<a class="btn-sm btn-primary-sm" href="' + D.gamePage(ev) + '" target="_blank" rel="noopener">' + (ev.game_kind === 'harbor_hunt' ? 'Play' : ev.game_practice ? 'Practice' : 'Open game') + '</a>' : '') +
@@ -236,6 +238,8 @@
     $('evSummary').value = ev ? ev.summary : '';
     $('evDetails').value = ev ? ev.details : '';
     $('evActive').checked = ev ? ev.active : true;
+    $('evCalendar').checked = ev ? ev.show_on_calendar !== false : true;
+    calTouched = !!ev;
     var aud = ev && ev.audience && ev.audience.length ? ev.audience : ['certificated'];
     document.querySelectorAll('#evAudience input').forEach(function (c) { c.checked = aud.indexOf(c.value) !== -1; });
     $('evBallotKind').value = ev ? ev.ballot_kind : 'yes_no';
@@ -284,7 +288,8 @@
       ends_at: D.fromLocalInput($('evEnd').value),
       summary: $('evSummary').value.trim(),
       details: $('evDetails').value.trim(),
-      active: $('evActive').checked
+      active: $('evActive').checked,
+      show_on_calendar: $('evCalendar').checked
     };
     if (!row.title) return showErr($('evError'), 'Please enter a title.');
     row.audience = Array.prototype.filter.call(document.querySelectorAll('#evAudience input'), function (c) { return c.checked; }).map(function (c) { return c.value; });
@@ -623,6 +628,7 @@
     });
   }
 
+  var calTouched = false;  // admin ticked/unticked "Show on the member calendar" (or is editing a saved event)
   function updateBallotBox() {
     var isVote = $('evType').value === 'vote';
     $('evBallot').hidden = !isVote;
@@ -640,6 +646,8 @@
     // Harbor Hunt has no game days or practice mode: just optional start and end times.
     document.querySelectorAll('.pr-only').forEach(function (el) { el.hidden = solo; });
     $('evSoloNote').hidden = !solo;
+    // A new Harbor Hunt starts off the calendar, unless the admin has set the box themselves.
+    if (!calTouched) $('evCalendar').checked = !solo;
     var isSocial = $('evType').value === 'social';
     $('evSignup').hidden = !isSocial;
     $('evSignupOpts').hidden = !(isSocial && $('evSignupOn').checked);
