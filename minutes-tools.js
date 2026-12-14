@@ -125,11 +125,11 @@
         pageSize: 'LETTER', pageMargins: [50, 70, 50, 60],
         info: { title: opts.title || 'Minutes', author: 'New Bern Grand Marina Yacht Club' },
         header: { margin: [50, 28, 50, 0], columns: [
-          { text: 'New Bern Grand Marina Yacht Club', bold: true, color: '#0e2a4a', fontSize: 10 },
+          { text: opts.org || 'New Bern Grand Marina Yacht Club', bold: true, color: '#0e2a4a', fontSize: 10 },
           { text: opts.title || '', alignment: 'right', color: '#5c6b7a', fontSize: 9 }] },
         footer: function (page, pages) {
           return { margin: [50, 20, 50, 0], columns: [
-            { text: (opts.final ? 'Approved by the Board of Directors' : 'Board review copy') + (opts.meetingDate ? ' · Meeting ' + opts.meetingDate : ''), color: '#8a96a3', fontSize: 8 },
+            { text: opts.footerText != null ? opts.footerText : (opts.final ? 'Approved by the Board of Directors' : 'Board review copy') + (opts.meetingDate ? ' · Meeting ' + opts.meetingDate : ''), color: '#8a96a3', fontSize: 8 },
             { text: 'Page ' + page + ' of ' + pages, alignment: 'right', color: '#8a96a3', fontSize: 8 }] };
         },
         content: body,

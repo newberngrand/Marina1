@@ -1,6 +1,8 @@
 /* Document Library (library.html), for the board and admins.
    Documents have versions, approvals (approvers, how many must approve, due date, reminders),
    an owner and a "review by" date with reminder emails, and can be published to Marina Documents.
+   Documents can be edited online (Word and text files are converted): saved as a new version, or as
+   a suggestion under the person's name that others can compare, accept or decline.
    Who sees what is enforced by the database (075_document_library.sql): the board sees everything;
    admins who aren't on the board never get "Board only" documents, their files or their history. */
 (function () {
@@ -24,7 +26,9 @@
     approvers: 'Approvers', review_started: 'Sent for approval', review_restarted: 'Review restarted', review_cancelled: 'Review cancelled',
     response_approved: 'Approved', response_changes: 'Asked for changes', response_rejected: 'Rejected', approved: 'Approved by the approvers',
     confirmed: 'Confirmed still current', archived: 'Archived', unarchived: 'Unarchived', published: 'Published', unpublished: 'Unpublished',
-    reminder_added: 'Reminder added', reminder_removed: 'Reminder removed'
+    reminder_added: 'Reminder added', reminder_removed: 'Reminder removed',
+    suggested: 'Suggested edits', suggestion_updated: 'Updated suggested edits', suggestion_accepted: 'Accepted suggested edits',
+    suggestion_declined: 'Declined suggested edits', suggestion_withdrawn: 'Withdrew suggested edits'
   };
   var WHO = { owner: 'the owner', pending: 'approvers who haven’t responded', approvers: 'all approvers', board: 'the whole board' };
 
@@ -47,30 +51,33 @@
     return when + ', to ' + (who.length > 1 ? who.slice(0, -1).join(', ') + ' and ' + who[who.length - 1] : who[0]);
   }
 
-  // Compare two versions: Word (.docx) and plain text files.
-  var mammothLoading = null;
-  function loadMammoth() {
-    if (window.mammoth) return Promise.resolve();
-    if (!mammothLoading) mammothLoading = new Promise(function (resolve, reject) {
-      var s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js';
-      s.onload = resolve;
-      s.onerror = function () { mammothLoading = null; reject(new Error('Couldn’t load the Word reader. Check your internet connection.')); };
-      document.head.appendChild(s);
-    });
-    return mammothLoading;
+  // Reading versions. Word files are converted to HTML (some formatting is lost); text files become
+  // paragraphs; versions written online are stored as HTML. Comparing works on the text of the HTML,
+  // so a Word version and an online version compare cleanly.
+  function T() { return window.MinutesTools; }
+  function isOnline(v) { return /\.html$/i.test(v.file_name || ''); }
+  function canEditOnline(v) { return /\.(docx|txt|md|html)$/i.test(v.file_name || ''); }
+  function canCompare(v) { return /\.(docx|txt|csv|md|html)$/i.test(v.file_name || ''); }
+  function textToHtml(s) {
+    return String(s || '').replace(/\r/g, '').split(/\n+/).map(function (x) { return x.trim(); }).filter(Boolean)
+      .map(function (x) { return '<p>' + esc(x) + '</p>'; }).join('');
   }
-  function canCompare(v) { return /\.(docx|txt|csv|md)$/i.test(v.file_name || ''); }
-  function versionText(v) {
+  // The text of some HTML, one line per paragraph, heading, list item or table cell.
+  function htmlToText(html) {
+    var doc = new DOMParser().parseFromString('<div>' + (html || '') + '</div>', 'text/html'), root = doc.body.firstChild;
+    root.querySelectorAll('script,style,template').forEach(function (x) { x.remove(); });
+    root.querySelectorAll('br').forEach(function (b) { b.replaceWith('\n'); });
+    root.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,td,th,div,blockquote,pre').forEach(function (el) { el.append('\n'); });
+    return root.textContent;
+  }
+  function versionHtml(v) {
     return sb.storage.from('library').download(v.storage_path).then(function (r) {
       if (r.error) throw new Error('Couldn’t read version ' + v.version + ': ' + r.error.message);
-      if (/\.docx$/i.test(v.file_name)) {
-        return loadMammoth().then(function () { return r.data.arrayBuffer(); })
-          .then(function (buf) { return window.mammoth.extractRawText({ arrayBuffer: buf }); }).then(function (x) { return x.value; });
-      }
-      return r.data.text();
+      if (/\.docx$/i.test(v.file_name)) return T().wordToHtml(r.data);
+      return r.data.text().then(function (s) { return isOnline(v) ? s : textToHtml(s); });
     });
   }
+  function versionText(v) { return versionHtml(v).then(htmlToText); }
   // Longest-common-subsequence diff of two token lists -> [['=', tok], ['-', tok], ['+', tok], ...].
   function lcsDiff(a, b) {
     var n = a.length, m = b.length, i, j;
@@ -199,7 +206,7 @@
 
   function load() {
     return sb.from('lib_docs')
-      .select('*, lib_versions(*), lib_approvers(*), lib_history(*), lib_reminders(*), lib_responses(*)')
+      .select('*, lib_versions(*), lib_approvers(*), lib_history(*), lib_reminders(*), lib_responses(*), lib_suggestions(*)')
       .order('updated_at', { ascending: false })
       .then(function (r) {
         if (r.error) throw new Error(r.error.message);
@@ -209,6 +216,7 @@
           d.lib_history.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
           d.lib_responses.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
           d.lib_reminders.sort(function (a, b) { return a.created_at < b.created_at ? -1 : 1; });
+          d.lib_suggestions.sort(function (a, b) { return a.updated_at < b.updated_at ? 1 : -1; });
         });
         render();
       });
@@ -362,7 +370,8 @@
 
   function uploadVersion(docId, file, note, keep) {
     var path = docId + '/' + Date.now() + '-' + safeName(file.name);
-    return sb.storage.from('library').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false }).then(function (r) {
+    var ct = /.html$/i.test(file.name) ? 'text/plain;charset=utf-8' : file.type || 'application/octet-stream';
+    return sb.storage.from('library').upload(path, file, { contentType: ct, upsert: false }).then(function (r) {
       if (r.error) throw new Error('The upload failed: ' + r.error.message);
       return sb.rpc('lib_add_version', { p_doc: docId, p_path: path, p_name: file.name, p_mime: file.type || '', p_size: file.size, p_note: note || '', p_keep_approvals: !!keep });
     }).then(function (r) {
@@ -384,6 +393,33 @@
     var approvedN = d.lib_approvers.filter(function (x) { return x.decision === 'approved'; }).length;
     function prevOf(v) { for (var i = 0; i < d.lib_versions.length; i++) if (d.lib_versions[i].version < v.version) return d.lib_versions[i]; return null; }
     var locked = d.status === 'archived';
+    var cur = d.lib_versions[0] || null, needKind = d.status === 'in_review' || d.status === 'approved';
+    var sugg = d.lib_suggestions || [], openS = sugg.filter(function (s) { return s.status === 'open'; });
+    function kindRadios(name) {
+      return '<fieldset class="lib-vis lib-kind"><legend>What kind of change is this?</legend>' +
+        '<label class="check"><input type="radio" name="' + name + '" value="small"> <span><strong>Small fix</strong> &mdash; keep the approvals given so far' + (d.status === 'approved' ? ' (it stays approved)' : '') + ', and email the approvers what changed</span></label>' +
+        '<label class="check"><input type="radio" name="' + name + '" value="big"> <span><strong>Big change</strong> &mdash; ' + (d.status === 'approved' ? 'it needs approving again' : 'everyone must approve again') + '</span></label></fieldset>';
+    }
+    function suggItem(s) {
+      var mine = s.slip === mySlip, isOpen = s.status === 'open', stale = isOpen && s.base_version < d.current_version;
+      var st = { accepted: 'Accepted' + (s.accepted_version ? ' as version ' + s.accepted_version : ''), declined: 'Declined', withdrawn: 'Withdrawn' }[s.status];
+      return '<li><div><strong>' + esc(s.name || personName(s.slip)) + '</strong> &middot; edits to version ' + s.base_version +
+        ' &middot; <span class="note">' + esc(D.fmtWhen(s.updated_at)) + '</span>' +
+        (st ? ' <span class="lib-tag' + (s.status === 'accepted' ? ' lib-st-approved' : '') + '">' + esc(st) + '</span>' : '') +
+        (s.note ? '<div class="lib-comment">' + esc(s.note) + '</div>' : '') +
+        (s.status === 'declined' ? '<div class="note">Declined by ' + esc(s.decided_by_name || '') + (s.decline_reason ? ': ' + esc(s.decline_reason) : '') + '</div>'
+          : s.status === 'accepted' ? '<div class="note">Accepted by ' + esc(s.decided_by_name || '') + ', ' + esc(D.fmtWhen(s.decided_at)) + '</div>' : '') +
+        (stale ? '<div class="lib-warn">Version ' + d.current_version + ' was added after these edits were made. Accepting them makes a new version from this edited copy of version ' + s.base_version + ', so anything changed since would be lost unless it’s in here too.</div>' : '') +
+        '<div class="portal-actions"><button type="button" class="btn-sm" data-sugg-view="' + s.id + '">View</button>' +
+          '<button type="button" class="btn-sm" data-sugg-compare="' + s.id + '">Compare with v' + s.base_version + '</button>' +
+          (isOpen && !locked ? '<button type="button" class="btn-sm btn-primary-sm" data-sugg-accept="' + s.id + '">Accept…</button>' +
+            (mine ? '<button type="button" class="btn-sm" data-sugg-edit="' + s.id + '">Edit</button><button type="button" class="btn-sm btn-danger" data-sugg-withdraw="' + s.id + '">Withdraw</button>'
+                  : '<button type="button" class="btn-sm btn-danger" data-sugg-decline="' + s.id + '">Decline</button>') : '') +
+        '</div>' +
+        (isOpen && !locked ? '<form class="lib-sub" data-accept-form="' + s.id + '" hidden>' + (needKind ? kindRadios('lk-' + s.id) : '') +
+          '<div class="portal-actions"><button type="submit" class="btn-sm btn-primary-sm">Accept as version ' + (d.current_version + 1) + '</button></div></form>' : '') +
+        '</div></li>';
+    }
 
     var html = '<div class="portal-card lib-detail">' +
       '<p style="margin:0 0 10px"><button type="button" class="btn-sm" data-back>&larr; All documents</button></p>' +
@@ -422,29 +458,45 @@
         '<div class="member-login-error" id="lrError" hidden></div>' +
         '<div class="portal-actions"><button type="button" class="btn-sm btn-primary-sm" data-respond="approved">Approve</button>' +
         '<button type="button" class="btn-sm" data-respond="changes">Ask for changes</button>' +
-        '<button type="button" class="btn-sm btn-danger" data-respond="rejected">Reject</button></div></form></div>';
+        '<button type="button" class="btn-sm btn-danger" data-respond="rejected">Reject</button></div></form>' +
+        (cur && canEditOnline(cur) ? '<p class="note" style="margin:12px 0 0">Want to change the wording? <button type="button" class="btn-sm" data-act="suggest">Suggest edits online</button> Your edits are saved under your name and don’t change the document until someone accepts them.</p>' : '') +
+        '</div>';
     }
 
     // Versions
     html += '<div class="portal-card"><h3>Versions</h3>' +
       (d.lib_versions.length ? '<div class="admin-table-wrap"><table class="admin-table"><tbody>' + d.lib_versions.map(function (v) {
         return '<tr><td><strong>v' + v.version + '</strong>' + (v.version === d.approved_version ? ' <span class="lib-tag lib-st-approved">Approved</span>' : '') + '</td>' +
-          '<td>' + esc(v.file_name) + (v.note ? '<div class="note">' + esc(v.note) + '</div>' : '') + '</td>' +
+          '<td>' + (isOnline(v) ? 'Edited online' : esc(v.file_name)) + (v.note ? '<div class="note">' + esc(v.note) + '</div>' : '') + '</td>' +
           '<td class="note">' + esc(v.uploaded_by_name || '') + '<br>' + esc(D.fmtWhen(v.uploaded_at)) + '</td>' +
-          '<td class="lib-vbtns"><button type="button" class="btn-sm btn-primary-sm" data-file="' + esc(v.storage_path) + '">Open</button>' +
+          '<td class="lib-vbtns">' + (isOnline(v) ? '<button type="button" class="btn-sm btn-primary-sm" data-view-version="' + v.version + '">Open</button>'
+            : '<button type="button" class="btn-sm btn-primary-sm" data-file="' + esc(v.storage_path) + '">Open</button>') +
             (v.version > 1 && canCompare(v) && prevOf(v) && canCompare(prevOf(v)) ? '<button type="button" class="btn-sm" data-compare="' + v.version + '">Compare with v' + prevOf(v).version + '</button>' : '') + '</td></tr>' +
           (v.kept_approvals ? '<tr class="lib-vnote"><td></td><td colspan="3" class="note">Small fix: approvals were kept.</td></tr>' : '');
       }).join('') + '</tbody></table></div>' : '<p class="note">No file yet.</p>') +
       '<div class="lib-compare" id="ldCompare" hidden></div>' +
+      (locked ? '' : '<div class="lib-online">' + (cur
+        ? (canEditOnline(cur) ? '<button type="button" class="btn-sm btn-primary-sm" data-act="edit-online">Edit online</button> <span class="note">Edit version ' + cur.version + ' in your browser, then save it as a new version or as a suggestion for others to accept.' + (/\.docx$/i.test(cur.file_name) ? ' Word files are converted, so some formatting (headers, footers, page layout) won’t carry over.' : '') + '</span>'
+          : '<span class="note">Online editing works with Word (.docx) and text files. To edit this one online, upload it as a Word file.</span>')
+        : '<button type="button" class="btn-sm btn-primary-sm" data-act="write-online">Write it online</button> <span class="note">Or type the document here instead of uploading a file.</span>') + '</div>') +
       (locked ? '' : '<form class="admin-form lib-sub" id="ldVersion"><div class="admin-grid">' +
         '<label>Upload a new version<input type="file" id="lvFile" required></label>' +
         '<label>What changed (optional)<input type="text" id="lvNote" maxlength="1000"></label></div>' +
-        (d.status === 'in_review' || d.status === 'approved' ? '<fieldset class="lib-vis lib-kind"><legend>What kind of change is this?</legend>' +
-          '<label class="check"><input type="radio" name="lvKind" value="small"> <span><strong>Small fix</strong> &mdash; keep the approvals given so far' + (d.status === 'approved' ? ' (it stays approved)' : '') + ', and email the approvers what changed</span></label>' +
-          '<label class="check"><input type="radio" name="lvKind" value="big"> <span><strong>Big change</strong> &mdash; ' + (d.status === 'approved' ? 'it needs approving again' : 'everyone must approve again') + '</span></label></fieldset>' : '') +
+        (needKind ? kindRadios('lvKind') : '') +
         '<div class="member-login-error" id="lvError" hidden></div>' +
         '<div class="portal-actions"><button type="submit" class="btn-sm btn-primary-sm" id="lvSave">Upload version ' + (d.current_version + 1) + '</button></div></form>') +
       '</div>';
+
+    // Suggested edits
+    if (sugg.length) {
+      var closedS = sugg.filter(function (s) { return s.status !== 'open'; });
+      html += '<div class="portal-card"><h3>Suggested edits' + (openS.length ? ' <span class="board-count">' + openS.length + '</span>' : '') + '</h3>' +
+        '<p class="note" style="margin:-4px 0 10px">Edits people made online without changing the document. Compare one with the version it was based on, then accept it as the next version or decline it.</p>' +
+        (openS.length ? '<ul class="lib-suggs">' + openS.map(suggItem).join('') + '</ul>' : '<p class="note">No open suggestions.</p>') +
+        '<div class="lib-compare" id="lsCompare" hidden></div>' +
+        (closedS.length ? '<details class="lib-sub"><summary class="btn-sm">Earlier suggestions (' + closedS.length + ')</summary><ul class="lib-suggs">' + closedS.map(suggItem).join('') + '</ul></details>' : '') +
+        '<div class="member-login-error" id="lsError" hidden></div></div>';
+    }
 
     // Approval
     html += '<div class="portal-card"><h3>Approval</h3>';
@@ -546,6 +598,7 @@
           : '<p class="note" style="margin:-4px 0 10px">Publish the approved version for slip owners (and the public, if you choose).' +
             (d.visibility === 'board' ? ' Once published, admins and members can see the published copy.' : '') + '</p>') +
         (d.status === 'approved' && d.approved_version === d.current_version ?
+          (cur && isOnline(cur) ? '<p class="note" style="margin:0 0 8px">This version was written online, so it’s published as a PDF.</p>' : '') +
           '<form class="admin-form" id="ldPublish"><div class="admin-grid">' +
             '<label>Section<select id="lpCat">' + PUB_CATS.map(function (c) { return '<option value="' + c[0] + '"' + (c[0] === def ? ' selected' : '') + '>' + esc(c[1]) + '</option>'; }).join('') + '</select></label>' +
             '<label class="check" style="align-self:end"><input type="checkbox" id="lpPublic"> Also public on the website</label></div>' +
@@ -583,6 +636,23 @@
       }).catch(fail(errEl));
     }
 
+    root.onsubmit = function (e) {
+      var sid = e.target.getAttribute && e.target.getAttribute('data-accept-form');
+      if (!sid) return;
+      e.preventDefault();
+      var s = suggById(d, sid), form = e.target;
+      var kindEl = form.querySelector('input[type="radio"]:checked');
+      if (form.querySelector('input[type="radio"]') && !kindEl) return showErr($('lsError'), 'Choose whether this is a small fix or a big change.');
+      var keep = !!kindEl && kindEl.value === 'small', wasReview = d.status === 'in_review';
+      form.querySelector('button').disabled = true;
+      lastNotice = '';
+      after(acceptSuggestion(d, s, keep).then(function () {
+        if (keep) return smallFixEmails(d);
+        if (wasReview) return notify(d.id);
+      }), $('lsError'), function () { return lastNotice || 'Accepted as version ' + (d.current_version + 1) + '.'; })
+        .then(function () { if (form.isConnected) form.querySelector('button').disabled = false; });
+    };
+
     root.onclick = function (e) {
       var t = e.target.closest('button');
       if (!t) return;
@@ -609,12 +679,46 @@
           .then(function () { root.querySelectorAll('[data-respond]').forEach(function (b) { b.disabled = false; }); });
       }
       if (t.hasAttribute('data-compare')) return showCompare(d, +t.getAttribute('data-compare'), t);
+      if (t.hasAttribute('data-view-version')) {
+        var vv = versionByNo(d, +t.getAttribute('data-view-version'));
+        t.disabled = true;
+        return versionHtml(vv).then(function (h) { viewHtml(d.title, 'Version ' + vv.version + (vv.uploaded_by_name ? ', by ' + vv.uploaded_by_name : ''), h); })
+          .catch(function (err) { alert(err.message); }).then(function () { t.disabled = false; });
+      }
+      var sid = t.getAttribute('data-sugg-view') || t.getAttribute('data-sugg-compare') || t.getAttribute('data-sugg-accept') ||
+                t.getAttribute('data-sugg-edit') || t.getAttribute('data-sugg-withdraw') || t.getAttribute('data-sugg-decline');
+      if (sid) {
+        var s = suggById(d, sid);
+        if (!s) return;
+        if (t.hasAttribute('data-sugg-view')) return viewHtml(d.title, (s.name || personName(s.slip)) + '’s suggested edits to version ' + s.base_version, s.content);
+        if (t.hasAttribute('data-sugg-compare')) {
+          var bv = versionByNo(d, s.base_version);
+          if (!bv) return showErr($('lsError'), 'Version ' + s.base_version + ' isn’t there any more.');
+          return compareInto($('lsCompare'), 'Version ' + s.base_version, versionText(bv), (s.name || personName(s.slip)) + '’s edits', Promise.resolve(htmlToText(s.content)), t);
+        }
+        if (t.hasAttribute('data-sugg-accept')) {
+          var af = root.querySelector('[data-accept-form="' + sid + '"]');
+          af.hidden = !af.hidden;
+          if (!af.hidden && !needsKind(d)) af.querySelector('button').focus();
+          return;
+        }
+        if (t.hasAttribute('data-sugg-edit')) return openEditor(d, { html: s.content, base: s.base_version, suggestion: s });
+        if (t.hasAttribute('data-sugg-withdraw')) {
+          if (!confirm('Withdraw your suggested edits?')) return;
+          return after(rpc('lib_withdraw_suggestion', { p_id: sid }), $('lsError'));
+        }
+        var why = prompt('Decline ' + (s.name || 'these') + '’s suggested edits? You can add a reason (optional):', '');
+        if (why === null) return;
+        return after(rpc('lib_decline_suggestion', { p_id: sid, p_reason: why }), $('lsError'));
+      }
       if (t.hasAttribute('data-del-rem')) {
         if (!confirm('Remove this reminder?')) return;
         return after(rpc('lib_delete_reminder', { p_id: t.getAttribute('data-del-rem') }), $('rmDelError'));
       }
       var act = t.getAttribute('data-act');
       if (act === 'edit') { $('ldEdit').hidden = !$('ldEdit').hidden; return; }
+      if (act === 'edit-online' || act === 'suggest') return editOnline(d, t, act === 'suggest');
+      if (act === 'write-online') return openEditor(d, { html: '', base: 0 });
       if (act === 'start') {
         t.disabled = true;
         return after(rpc('lib_start_review', { p_doc: d.id }).then(function () { return notify(d.id); }), $('laError'), noticeText);
@@ -675,12 +779,7 @@
       if (vf.querySelector('input[name="lvKind"]') && !kindEl) return showErr($('lvError'), 'Choose whether this is a small fix or a big change.');
       $('lvSave').disabled = true; $('lvSave').textContent = 'Uploading…';
       after(uploadVersion(d.id, file, $('lvNote').value, keep).then(function () {
-        if (keep) return invoke({ action: 'changed', doc_id: d.id }).then(function (r) {
-          lastNotice = r.sent ? 'Emailed ' + r.sent + ' approver' + (r.sent === 1 ? '' : 's') + ' about the small fix.' : '';
-        }, function () {}).then(function () {
-          // If the small fix completed the approval, this sends the "Approved" email.
-          return invoke({ action: 'responded', doc_id: d.id }).catch(function () {});
-        });
+        if (keep) return smallFixEmails(d);
         if (wasReview) return notify(d.id);
       }), $('lvError'), wasReview || keep ? noticeText : '').then(function () {
         if ($('lvSave')) { $('lvSave').disabled = false; $('lvSave').textContent = 'Upload version ' + (d.current_version + 1); }
@@ -734,31 +833,221 @@
       e.preventDefault();
       var pub = $('lpPublic').checked;
       if (pub && !confirm('Publish "' + d.title + '" publicly? Anyone visiting the website will be able to open it.')) return;
-      after(invoke({ action: 'publish', doc_id: d.id, category: $('lpCat').value, is_public: pub }), $('lpError'));
+      var cv = d.lib_versions[0], btn = e.target.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      var pdf = cv && isOnline(cv) ? versionHtml(cv).then(function (h) { return makePdf(d.title, h); }).then(function (blob) {
+        var pp = d.id + '/pub/' + Date.now() + '.pdf';
+        return sb.storage.from('library').upload(pp, blob, { contentType: 'application/pdf', upsert: false }).then(function (r) {
+          if (r.error) throw new Error('Couldn’t prepare the PDF: ' + r.error.message);
+          return pp;
+        });
+      }) : Promise.resolve(null);
+      after(pdf.then(function (pp) { return invoke({ action: 'publish', doc_id: d.id, category: $('lpCat').value, is_public: pub, pdf_path: pp }); }), $('lpError'))
+        .then(function () { if (btn.isConnected) btn.disabled = false; });
     };
   }
 
   function showCompare(d, version, btn) {
-    var box = $('ldCompare'), nv = null, ov = null;
+    var nv = null, ov = null;
     d.lib_versions.forEach(function (v) { if (v.version === version) nv = v; else if (v.version < version && (!ov || v.version > ov.version)) ov = v; });
     if (!nv || !ov) return;
+    compareInto($('ldCompare'), 'Version ' + ov.version, versionText(ov), 'version ' + nv.version, versionText(nv), btn);
+  }
+  function compareInto(box, labelA, textA, labelB, textB, btn) {
     btn.disabled = true;
     box.hidden = false;
-    box.innerHTML = '<p class="note">Comparing version ' + ov.version + ' with version ' + nv.version + '…</p>';
-    Promise.all([versionText(ov), versionText(nv)]).then(function (txt) {
+    box.innerHTML = '<p class="note">Comparing…</p>';
+    Promise.all([textA, textB]).then(function (txt) {
       var c = compareHtml(txt[0], txt[1]);
-      box.innerHTML = '<div class="lib-compare-head"><strong>Version ' + ov.version + ' &rarr; version ' + nv.version + '</strong> ' +
+      box.innerHTML = '<div class="lib-compare-head"><strong>' + esc(labelA) + ' &rarr; ' + esc(labelB) + '</strong> ' +
         '<span class="note">' + (c.changes ? c.changes + ' place' + (c.changes === 1 ? '' : 's') + ' changed: <ins>added text</ins> &middot; <del>removed text</del>' : 'No changes to the text.') + '</span>' +
         '<button type="button" class="btn-sm" data-close-compare>Close</button></div>' +
-        '<label class="check lib-only-changes"><input type="checkbox" id="cmpOnly" checked> Show only what changed</label>' +
+        '<label class="check lib-only-changes"><input type="checkbox" data-only checked> Show only what changed</label>' +
         '<div class="lib-compare-body only-changes">' + c.html + '</div>' +
         '<p class="note" style="margin:8px 0 0">This compares the words only; formatting changes don’t show.</p>';
-      $('cmpOnly').onchange = function () { box.querySelector('.lib-compare-body').classList.toggle('only-changes', this.checked); };
+      box.querySelector('[data-only]').onchange = function () { box.querySelector('.lib-compare-body').classList.toggle('only-changes', this.checked); };
       box.querySelector('[data-close-compare]').onclick = function () { box.hidden = true; };
       box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }).catch(function (e) {
-      box.innerHTML = '<p class="member-login-error">' + esc(e.message || 'Couldn’t compare these versions.') + '</p>';
+      box.innerHTML = '<p class="member-login-error">' + esc(e.message || 'Couldn’t compare these.') + '</p>';
     }).then(function () { btn.disabled = false; });
+  }
+
+  function versionByNo(d, n) { for (var i = 0; i < d.lib_versions.length; i++) if (d.lib_versions[i].version === n) return d.lib_versions[i]; return null; }
+  function suggById(d, id) { for (var i = 0; i < d.lib_suggestions.length; i++) if (d.lib_suggestions[i].id === id) return d.lib_suggestions[i]; return null; }
+  function needsKind(d) { return d.status === 'in_review' || d.status === 'approved'; }
+  function fileBase(title) { return String(title || 'document').replace(/[^A-Za-z0-9 ._-]+/g, '').trim().slice(0, 100) || 'document'; }
+  function htmlFile(d, html) { return new File([html], fileBase(d.title).replace(/\s+/g, '-') + '.html', { type: 'text/html' }); }
+
+  // After a small fix: tell the approvers what changed, and send "Approved" if it completed the approval.
+  function smallFixEmails(d) {
+    return invoke({ action: 'changed', doc_id: d.id }).then(function (r) {
+      lastNotice = r.sent ? 'Emailed ' + r.sent + ' approver' + (r.sent === 1 ? '' : 's') + ' about the small fix.' : '';
+    }, function () {}).then(function () {
+      return invoke({ action: 'responded', doc_id: d.id }).catch(function () {});
+    });
+  }
+
+  function acceptSuggestion(d, s, keep) {
+    var file = htmlFile(d, s.content), path = d.id + '/' + Date.now() + '-' + safeName(file.name);
+    return sb.storage.from('library').upload(path, file, { contentType: 'text/plain;charset=utf-8', upsert: false }).then(function (r) {
+      if (r.error) throw new Error('The upload failed: ' + r.error.message);
+      return sb.rpc('lib_accept_suggestion', { p_id: s.id, p_path: path, p_size: file.size, p_keep_approvals: !!keep });
+    }).then(function (r) {
+      if (r.error) { sb.storage.from('library').remove([path]); throw new Error(r.error.message); }
+      return r.data;
+    });
+  }
+
+  /* ---------- viewing and editing online ---------- */
+  var DOC_CSS = 'body{font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#1c2733;max-width:860px;margin:20px auto;padding:0 16px}' +
+    'h1{font-size:1.5em;color:#0e2a4a}h2{font-size:1.25em;color:#0e2a4a}table{border-collapse:collapse;width:100%}' +
+    'td,th{border:1px solid #9aa7b5;padding:4px 6px;vertical-align:top}th{background:#eef2f6}';
+
+  function overlay(inner, label) {
+    var w = document.createElement('div');
+    w.className = 'lib-overlay';
+    w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', label);
+    w.innerHTML = '<div class="lib-overlay-box">' + inner + '</div>';
+    document.body.appendChild(w);
+    document.body.classList.add('lib-noscroll');
+    return { el: w, box: w.firstChild, close: function () { w.remove(); document.body.classList.remove('lib-noscroll'); } };
+  }
+  function saveBlob(blob, name) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+  function downloadWord(title, html) {
+    saveBlob(new Blob(['<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">' +
+      '<head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' + DOC_CSS + '</style></head><body>' + html + '</body></html>'], { type: 'application/msword' }),
+      fileBase(title) + '.doc');
+  }
+  function makePdf(title, html) { return T().toPdf(html, { title: title, org: 'New Bern Grand Marina', footerText: 'Document Library' }); }
+
+  // Read-only view in a sandboxed frame (nothing in the document can run), with downloads.
+  function viewHtml(title, sub, html) {
+    var o = overlay('<div class="lib-overlay-head"><div><strong>' + esc(title) + '</strong><div class="note">' + esc(sub) + '</div></div>' +
+      '<div class="lib-overlay-btns"><button type="button" class="btn-sm" data-dl="word">Download for Word</button>' +
+      '<button type="button" class="btn-sm" data-dl="pdf">Download PDF</button>' +
+      '<button type="button" class="btn-sm btn-primary-sm" data-close>Close</button></div></div>' +
+      '<div class="member-login-error" data-err hidden></div><iframe class="lib-view-frame" sandbox title="' + esc(title) + '"></iframe>', title);
+    o.el.querySelector('iframe').srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' + DOC_CSS + '</style></head><body>' + html + '</body></html>';
+    function key(e) { if (e.key === 'Escape') done(); }
+    function done() { document.removeEventListener('keydown', key); o.close(); }
+    document.addEventListener('keydown', key);
+    o.el.onclick = function (e) {
+      if (e.target === o.el) return done();
+      var b = e.target.closest('button');
+      if (!b) return;
+      if (b.hasAttribute('data-close')) return done();
+      if (b.getAttribute('data-dl') === 'word') return downloadWord(title, html);
+      b.disabled = true;
+      makePdf(title, html).then(function (blob) { saveBlob(blob, fileBase(title) + '.pdf'); })
+        .catch(function (err) { showErr(o.el.querySelector('[data-err]'), err.message); })
+        .then(function () { b.disabled = false; });
+    };
+    o.el.querySelector('[data-close]').focus();
+  }
+
+  function editOnline(d, btn, preferSuggest) {
+    var v = d.lib_versions[0];
+    if (!v) return;
+    btn.disabled = true;
+    versionHtml(v).then(function (h) {
+      openEditor(d, { html: h, base: v.version, converted: /\.docx$/i.test(v.file_name), preferSuggest: preferSuggest });
+    }).catch(function (err) { alert(err.message); }).then(function () { btn.disabled = false; });
+  }
+
+  // o: { html, base (version it starts from; 0 for a new document), suggestion (my open one, when editing it),
+  //      converted (came from Word), preferSuggest }
+  function openEditor(d, o) {
+    var mine = null;
+    (d.lib_suggestions || []).forEach(function (s) { if (s.status === 'open' && s.slip === mySlip) mine = s; });
+    var owner = (d.owner_slip || d.created_by_slip) === mySlip;
+    var suggestFirst = !!o.base && (o.suggestion || o.preferSuggest || !owner);
+    var stale = o.suggestion && o.base < d.current_version;
+    var bSuggest = o.base ? '<button type="button" class="btn-sm' + (suggestFirst ? ' btn-primary-sm' : '') + '" data-save="suggest">' +
+      (o.suggestion ? 'Update my suggestion' : mine ? 'Replace my earlier suggestion' : 'Save as a suggestion') + '</button>' : '';
+    var bVersion = o.suggestion ? '' : '<button type="button" class="btn-sm' + (suggestFirst ? '' : ' btn-primary-sm') + '" data-save="version">Save as version ' + (d.current_version + 1) + '</button>';
+    var o2 = overlay('<div class="lib-overlay-head"><div><strong>Editing: ' + esc(d.title) + '</strong><div class="note">' +
+        (o.suggestion ? 'Your suggested edits to version ' + o.base : o.base ? 'Starting from version ' + o.base : 'New document') + '</div></div>' +
+        '<div class="lib-overlay-btns"><button type="button" class="btn-sm" data-cancel>Close</button></div></div>' +
+      (o.converted ? '<p class="lib-ed-note">Converted from Word so it can be edited here. Text, headings, lists and simple tables come across; headers, footers, page layout and some formatting don’t. Anyone who needs the exact Word layout can still upload a Word file.</p>' : '') +
+      (stale ? '<p class="lib-warn">Version ' + d.current_version + ' was added after you made these edits. If your edits are accepted they replace it, so add anything important from version ' + d.current_version + ' too.</p>' : '') +
+      '<div class="lib-ed-body"><textarea id="lxBody"></textarea></div>' +
+      '<div class="admin-form lib-ed-foot"><label class="full">What did you change? (optional)<input type="text" id="lxNote" maxlength="1000" value="' + esc(o.suggestion ? o.suggestion.note : '') + '"></label>' +
+      (needsKind(d) && !o.suggestion ? '<div class="lib-ed-kind">' + '<fieldset class="lib-vis lib-kind"><legend>If you save it as a new version, what kind of change is it?</legend>' +
+        '<label class="check"><input type="radio" name="lxKind" value="small"> <span><strong>Small fix</strong> &mdash; keep the approvals given so far' + (d.status === 'approved' ? ' (it stays approved)' : '') + '</span></label>' +
+        '<label class="check"><input type="radio" name="lxKind" value="big"> <span><strong>Big change</strong> &mdash; ' + (d.status === 'approved' ? 'it needs approving again' : 'everyone must approve again') + '</span></label></fieldset></div>' : '') +
+      '<p class="note" style="margin:8px 0 0">' + (o.base ? 'A suggestion is saved under your name and doesn’t change the document; others can compare it and accept or decline it. ' : '') +
+        (o.suggestion ? '' : 'A new version replaces the current one for everyone.') + '</p>' +
+      '<div class="member-login-error" id="lxError" hidden></div>' +
+      '<div class="portal-actions">' + (suggestFirst ? bSuggest + bVersion : bVersion + bSuggest) + '</div></div>', 'Edit ' + d.title);
+    var editor = null, dirty = false, busy = false;
+    function close() {
+      if (dirty && !confirm('Close without saving your changes?')) return;
+      if (editor) window.tinymce.remove(editor);
+      o2.close();
+    }
+    T().load('tinymce').then(function () {
+      return window.tinymce.init({
+        target: $('lxBody'), license_key: 'gpl',
+        base_url: 'https://cdn.jsdelivr.net/npm/tinymce@7.6.0', suffix: '.min',
+        height: Math.max(320, window.innerHeight - 330), menubar: 'edit insert format table',
+        plugins: 'lists table link searchreplace wordcount',
+        toolbar: 'undo redo | blocks | bold italic underline | bullist numlist outdent indent | alignleft aligncenter alignright | table | link | removeformat',
+        table_default_attributes: { border: '1' },
+        table_default_styles: { 'border-collapse': 'collapse', width: '100%' },
+        content_style: DOC_CSS,
+        branding: false, promotion: false, browser_spellcheck: true, contextmenu: false,
+        setup: function (ed) {
+          ed.on('init', function () { ed.setContent(o.html || ''); ed.undoManager.clear(); ed.focus(); });
+          ed.on('input change undo redo ExecCommand keyup', function () { dirty = true; });
+        }
+      });
+    }).then(function (eds) { editor = eds[0]; }).catch(function (err) { showErr($('lxError'), err.message || 'Couldn’t load the editor.'); });
+
+    o2.el.onclick = function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      if (b.hasAttribute('data-cancel')) return close();
+      var kind = b.getAttribute('data-save');
+      if (!kind || !editor || busy) return;
+      var err = $('lxError'), html = editor.getContent(), note = $('lxNote').value, p;
+      showErr(err, '');
+      if (!htmlToText(html).trim()) return showErr(err, 'The document is empty.');
+      if (kind === 'suggest') {
+        p = rpc('lib_suggest', { p_doc: d.id, p_base: o.base, p_content: html, p_note: note }).then(function () {
+          lastNotice = 'Your suggested edits are saved. They don’t change the document until someone accepts them.';
+        });
+      } else {
+        var kindEl = o2.el.querySelector('input[name="lxKind"]:checked');
+        if (o2.el.querySelector('input[name="lxKind"]') && !kindEl) return showErr(err, 'Choose whether this is a small fix or a big change.');
+        var keep = !!kindEl && kindEl.value === 'small', wasReview = d.status === 'in_review';
+        lastNotice = 'Saved as version ' + (d.current_version + 1) + '.';
+        p = uploadVersion(d.id, htmlFile(d, html), note, keep).then(function () {
+          if (keep) return smallFixEmails(d);
+          if (wasReview) return notify(d.id);
+        });
+      }
+      busy = true;
+      o2.el.querySelectorAll('[data-save]').forEach(function (x) { x.disabled = true; });
+      var msg;
+      p.then(function () {
+        msg = lastNotice;
+        dirty = false; close();
+        return load();
+      }).then(function () {
+        if (msg && $('laDone')) { $('laDone').textContent = msg; $('laDone').hidden = false; }
+        else if (msg) alert(msg);
+      }).catch(function (e2) {
+        busy = false;
+        o2.el.querySelectorAll('[data-save]').forEach(function (x) { x.disabled = false; });
+        showErr(err, e2.message || 'Couldn’t save. Please try again.');
+      });
+    };
   }
 
   var lastNotice = '';

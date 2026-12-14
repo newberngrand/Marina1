@@ -2519,3 +2519,25 @@ html[data-buttons="square"] { --btn-radius: 3px; }
 .lib-compare del { background: #fde2e1; color: #8a1c1c; padding: 0 2px; border-radius: 2px; }
 .lib-only-changes { margin: 0 0 8px; }
 @media (max-width: 640px) { .lib-vbtns { white-space: normal; } .lib-vbtns .btn-sm + .btn-sm { margin: 6px 0 0; } }
+
+/* Document Library: editing and viewing online, suggested edits */
+.lib-online { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 12px; }
+.lib-suggs { list-style: none; margin: 0 0 10px; padding: 0; }
+.lib-suggs > li { padding: 10px 0; border-bottom: 1px solid #e3e8ee; }
+.lib-suggs > li:last-child { border-bottom: 0; }
+.lib-suggs .portal-actions { margin-top: 8px; }
+.lib-warn, .lib-ed-note { background: #fff6e0; border: 1px solid #f0d58a; color: #5a4310; border-radius: 6px; padding: 8px 10px; margin: 8px 0 0; font-size: .92em; }
+.lib-noscroll { overflow: hidden; }
+.lib-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(11, 37, 64, .55); display: flex; align-items: center; justify-content: center; padding: 2vh 2vw; }
+.lib-overlay-box { background: #fff; border-radius: 10px; width: min(1040px, 100%); max-height: 100%; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; box-shadow: 0 10px 40px rgba(0, 0, 0, .25); }
+.lib-overlay-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; justify-content: space-between; margin-bottom: 10px; }
+.lib-overlay-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.lib-view-frame { width: 100%; height: 72vh; border: 1px solid #d5dde5; border-radius: 6px; background: #fff; }
+.lib-ed-body { margin-top: 10px; }
+.lib-ed-foot { margin-top: 10px; }
+.lib-ed-foot input[type="text"] { width: 100%; }
+@media (max-width: 640px) {
+  .lib-overlay { padding: 0; }
+  .lib-overlay-box { border-radius: 0; height: 100%; }
+  .lib-view-frame { height: 64vh; }
+}

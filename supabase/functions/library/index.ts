@@ -1,8 +1,9 @@
 // Document Library (library.html): emails and publishing.
 // Board member or admin (logged in), only for documents they can see:
 //   { action: "notify", doc_id }   -> emails approvers who haven't been asked yet for this round
-//   { action: "publish", doc_id, category, is_public }
-//        -> copies the approved current version into Marina Documents (members, or public too)
+//   { action: "publish", doc_id, category, is_public, pdf_path? }
+//        -> copies the approved current version into Marina Documents (members, or public too);
+//           a version written online is published as the PDF at pdf_path (library/<doc>/pub/...)
 //   { action: "unpublish", doc_id } -> takes it out of Marina Documents
 //   { action: "responded", doc_id } -> after the caller responds: emails the sender and owner on a
 //        rejection or request for changes, and when the document is fully approved
@@ -256,16 +257,29 @@ Deno.serve(async (req) => {
     const isPublic = !!b.is_public;
     const { data: v } = await db.from("lib_versions").select("*").eq("doc_id", id).eq("version", d.current_version).single();
     if (!v) return reply(404, { error: "The file for this version is missing." });
-    const { data: blob, error: de } = await db.storage.from("library").download(v.storage_path);
+    // A version written online (.html) is published as the PDF the page made from it, uploaded
+    // to library/<doc>/pub/...pdf just before this call.
+    const online = /\.html?$/i.test(String(v.file_name));
+    let src = v.storage_path, fileName = String(v.file_name), srcMime = String(v.mime_type);
+    if (online) {
+      const pp = String(b.pdf_path ?? "");
+      if (!pp.startsWith(`${id}/pub/`) || !/^[0-9A-Za-z._-]+\.pdf$/.test(pp.slice(id.length + 5))) {
+        return reply(400, { error: "This version was written online and needs to be turned into a PDF first. Please try again." });
+      }
+      src = pp; srcMime = "application/pdf";
+      fileName = (String(d.title).replace(/[^A-Za-z0-9 ._-]+/g, "").trim().slice(0, 100) || "document") + ".pdf";
+    }
+    const { data: blob, error: de } = await db.storage.from("library").download(src);
+    if (online) await db.storage.from("library").remove([src]);
     if (de || !blob) return reply(500, { error: "Couldn't read the file: " + (de?.message ?? "unknown error") });
-    const safe = String(v.file_name).replace(/[^A-Za-z0-9._-]+/g, "_").slice(-120) || "document";
+    const safe = fileName.replace(/[^A-Za-z0-9._-]+/g, "_").slice(-120) || "document";
     const dest = `library/${id}/v${v.version}-${Date.now()}-${safe}`;
-    const mime = DOC_MIME.has(v.mime_type) ? v.mime_type : "application/octet-stream";
+    const mime = DOC_MIME.has(srcMime) ? srcMime : "application/octet-stream";
     const { error: ue } = await db.storage.from("marina-docs").upload(dest, blob, { contentType: mime, upsert: false });
     if (ue) return reply(500, { error: "Couldn't copy the file: " + ue.message });
     const row = {
       category, title: d.title, description: d.description, doc_date: d.effective_date, storage_path: dest,
-      file_name: v.file_name, mime_type: mime, size_bytes: v.size_bytes, is_public: isPublic, active: true,
+      file_name: fileName, mime_type: mime, size_bytes: blob.size, is_public: isPublic, active: true,
       approval_status: "approved", published_at: new Date().toISOString(), submitted_by: mySlip,
     };
     let oldPath: string | null = null, docId = d.published_document_id;
