@@ -294,6 +294,7 @@
         (res[1].data || []).forEach(function (v) { if (mine[v.slip]) voted[v.event_id] = (voted[v.event_id] || 0) + 1; });
         var isAdmin = m.is_admin;
         var list = r.data || [];
+        if (window.PortalCalendar) PortalCalendar.render($('portalCalendar'), list);
         if (!list.length) {
           $('portalEvents').innerHTML = '<p class="note" style="margin:0">No current events right now. Check back soon.</p>';
           return;
