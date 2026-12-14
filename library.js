@@ -23,8 +23,97 @@
     created: 'Added', version: 'New version', visibility: 'Visibility changed', review_by: 'Review date', owner: 'Owner',
     approvers: 'Approvers', review_started: 'Sent for approval', review_restarted: 'Review restarted', review_cancelled: 'Review cancelled',
     response_approved: 'Approved', response_changes: 'Asked for changes', response_rejected: 'Rejected', approved: 'Approved by the approvers',
-    confirmed: 'Confirmed still current', archived: 'Archived', unarchived: 'Unarchived', published: 'Published', unpublished: 'Unpublished'
+    confirmed: 'Confirmed still current', archived: 'Archived', unarchived: 'Unarchived', published: 'Published', unpublished: 'Unpublished',
+    reminder_added: 'Reminder added', reminder_removed: 'Reminder removed'
   };
+  var WHO = { owner: 'the owner', pending: 'approvers who haven’t responded', approvers: 'all approvers', board: 'the whole board' };
+
+  // A reminder in plain words, e.g. "7 days before the review-by date at 9:00 AM, then every 7 days (up to 8 times), to the owner".
+  function describeReminder(r) {
+    var when;
+    if (r.anchor === 'date') when = 'On ' + D.fmtDay(r.on_date);
+    else {
+      var what = r.anchor === 'review_by' ? 'the review-by date' : 'the approval due date', n = Math.abs(r.offset_days);
+      if (!n) when = 'On ' + what;
+      else {
+        var weeks = n % 7 === 0, k = weeks ? n / 7 : n;
+        when = k + ' ' + (weeks ? 'week' : 'day') + (k === 1 ? '' : 's') + (r.offset_days < 0 ? ' before ' : ' after ') + what;
+      }
+    }
+    var t = String(r.send_time || '09:00').slice(0, 5).split(':'), h = +t[0];
+    when += ' at ' + ((h + 11) % 12 + 1) + ':' + t[1] + (h < 12 ? ' AM' : ' PM');
+    if (r.repeat_days) when += ', then every ' + (r.repeat_days === 1 ? 'day' : r.repeat_days + ' days') + ' (up to ' + r.repeat_max + ' times)';
+    var who = (r.recipients || []).map(function (x) { return x.indexOf('slip:') === 0 ? personName(x.slice(5)) : WHO[x] || x; });
+    return when + ', to ' + (who.length > 1 ? who.slice(0, -1).join(', ') + ' and ' + who[who.length - 1] : who[0]);
+  }
+
+  // Compare two versions: Word (.docx) and plain text files.
+  var mammothLoading = null;
+  function loadMammoth() {
+    if (window.mammoth) return Promise.resolve();
+    if (!mammothLoading) mammothLoading = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js';
+      s.onload = resolve;
+      s.onerror = function () { mammothLoading = null; reject(new Error('Couldn’t load the Word reader. Check your internet connection.')); };
+      document.head.appendChild(s);
+    });
+    return mammothLoading;
+  }
+  function canCompare(v) { return /\.(docx|txt|csv|md)$/i.test(v.file_name || ''); }
+  function versionText(v) {
+    return sb.storage.from('library').download(v.storage_path).then(function (r) {
+      if (r.error) throw new Error('Couldn’t read version ' + v.version + ': ' + r.error.message);
+      if (/\.docx$/i.test(v.file_name)) {
+        return loadMammoth().then(function () { return r.data.arrayBuffer(); })
+          .then(function (buf) { return window.mammoth.extractRawText({ arrayBuffer: buf }); }).then(function (x) { return x.value; });
+      }
+      return r.data.text();
+    });
+  }
+  // Longest-common-subsequence diff of two token lists -> [['=', tok], ['-', tok], ['+', tok], ...].
+  function lcsDiff(a, b) {
+    var n = a.length, m = b.length, i, j;
+    if (n * m > 4000000) return a.map(function (x) { return ['-', x]; }).concat(b.map(function (x) { return ['+', x]; }));
+    var dp = []; for (i = 0; i <= n; i++) { dp.push(new Uint32Array(m + 1)); }
+    for (i = n - 1; i >= 0; i--) for (j = m - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    var out = []; i = 0; j = 0;
+    while (i < n && j < m) {
+      if (a[i] === b[j]) { out.push(['=', a[i]]); i++; j++; }
+      else if (dp[i + 1][j] >= dp[i][j + 1]) out.push(['-', a[i++]]);
+      else out.push(['+', b[j++]]);
+    }
+    while (i < n) out.push(['-', a[i++]]);
+    while (j < m) out.push(['+', b[j++]]);
+    return out;
+  }
+  // Paragraphs first; changed paragraphs are compared word by word.
+  function compareHtml(oldText, newText) {
+    var paras = function (t) { return t.replace(/\r/g, '').split(/\n+/).map(function (p) { return p.trim(); }).filter(Boolean); };
+    var ops = lcsDiff(paras(oldText), paras(newText)), html = '', changes = 0, k = 0;
+    function words(p) { return p.split(/(\s+)/).filter(function (x) { return x !== ''; }); }
+    while (k < ops.length) {
+      if (ops[k][0] === '=') { html += '<p class="cmp-same">' + esc(ops[k][1]) + '</p>'; k++; continue; }
+      var del = [], add = [];
+      while (k < ops.length && ops[k][0] !== '=') { (ops[k][0] === '-' ? del : add).push(ops[k][1]); k++; }
+      changes++;
+      var pairs = Math.min(del.length, add.length), x;
+      for (x = 0; x < pairs; x++) {
+        // Join runs of the same kind, so "6 every day." is one highlight, not one per word.
+        var runs = [];
+        lcsDiff(words(del[x]), words(add[x])).forEach(function (o) {
+          var last = runs[runs.length - 1];
+          if (last && (last[0] === o[0] || (/^\s+$/.test(o[1]) && last[0] !== '='))) last[1] += o[1]; else runs.push([o[0], o[1]]);
+        });
+        html += '<p class="cmp-changed">' + runs.map(function (o) {
+          return o[0] === '=' ? esc(o[1]) : o[0] === '-' ? '<del>' + esc(o[1]) + '</del>' : '<ins>' + esc(o[1]) + '</ins>';
+        }).join('') + '</p>';
+      }
+      for (x = pairs; x < del.length; x++) html += '<p class="cmp-changed"><del>' + esc(del[x]) + '</del></p>';
+      for (x = pairs; x < add.length; x++) html += '<p class="cmp-changed"><ins>' + esc(add[x]) + '</ins></p>';
+    }
+    return { html: html, changes: changes };
+  }
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { return D.esc(s == null ? '' : s); }
@@ -110,7 +199,7 @@
 
   function load() {
     return sb.from('lib_docs')
-      .select('*, lib_versions(*), lib_approvers(*), lib_history(*)')
+      .select('*, lib_versions(*), lib_approvers(*), lib_history(*), lib_reminders(*), lib_responses(*)')
       .order('updated_at', { ascending: false })
       .then(function (r) {
         if (r.error) throw new Error(r.error.message);
@@ -118,6 +207,8 @@
         docs.forEach(function (d) {
           d.lib_versions.sort(function (a, b) { return b.version - a.version; });
           d.lib_history.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+          d.lib_responses.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+          d.lib_reminders.sort(function (a, b) { return a.created_at < b.created_at ? -1 : 1; });
         });
         render();
       });
@@ -269,11 +360,11 @@
     });
   }
 
-  function uploadVersion(docId, file, note) {
+  function uploadVersion(docId, file, note, keep) {
     var path = docId + '/' + Date.now() + '-' + safeName(file.name);
     return sb.storage.from('library').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false }).then(function (r) {
       if (r.error) throw new Error('The upload failed: ' + r.error.message);
-      return sb.rpc('lib_add_version', { p_doc: docId, p_path: path, p_name: file.name, p_mime: file.type || '', p_size: file.size, p_note: note || '' });
+      return sb.rpc('lib_add_version', { p_doc: docId, p_path: path, p_name: file.name, p_mime: file.type || '', p_size: file.size, p_note: note || '', p_keep_approvals: !!keep });
     }).then(function (r) {
       if (r.error) {
         sb.storage.from('library').remove([path]);
@@ -290,7 +381,8 @@
     var a = myApproval(d), rs = reviewState(d);
     var allowed = people.filter(function (p) { return p.is_board || (d.visibility === 'board_admins' && p.is_admin); });
     var chosen = {}; d.lib_approvers.forEach(function (x) { chosen[x.slip] = x; });
-    var approvedN = d.lib_approvers.filter(function (x) { return x.decision === 'approved' && x.decided_version === d.current_version; }).length;
+    var approvedN = d.lib_approvers.filter(function (x) { return x.decision === 'approved'; }).length;
+    function prevOf(v) { for (var i = 0; i < d.lib_versions.length; i++) if (d.lib_versions[i].version < v.version) return d.lib_versions[i]; return null; }
     var locked = d.status === 'archived';
 
     var html = '<div class="portal-card lib-detail">' +
@@ -317,7 +409,6 @@
           '<option value="board_admins"' + (d.visibility === 'board_admins' ? ' selected' : '') + '>Board and admins</option></select></label>' : '') +
         '<label>Effective date<input type="date" id="leEffective" value="' + esc(d.effective_date || '') + '"></label>' +
         '<label>Review by<input type="date" id="leReviewBy" value="' + esc(d.review_by || '') + '"></label>' +
-        '<label>Remind the owner this many days before review-by<input type="text" id="leUpdRem" value="' + esc((d.update_reminders || []).join(', ')) + '" placeholder="60, 30, 7, 0"></label>' +
       '</div><div class="member-login-error" id="leError" hidden></div>' +
       '<div class="portal-actions"><button type="submit" class="btn-sm btn-primary-sm">Save</button><button type="button" class="btn-sm" data-act="edit">Cancel</button></div></form>' +
     '</div>';
@@ -327,6 +418,7 @@
       html += '<div class="portal-card lib-respond"><h3>Your approval</h3>' +
         '<p class="note" style="margin:-4px 0 10px">Open version ' + d.current_version + ' below, then respond.' + (d.review_due ? ' Due ' + esc(D.fmtDay(d.review_due)) + '.' : '') + '</p>' +
         '<form class="admin-form" id="ldRespond"><label class="full">Comment (needed if you ask for changes or reject)<textarea id="lrComment" rows="3" maxlength="4000"></textarea></label>' +
+        '<label class="full">Your marked-up copy (optional) &mdash; e.g. the Word file with your Track Changes. It\u2019s attached to your response and doesn\u2019t replace the document.<input type="file" id="lrMarkup"></label>' +
         '<div class="member-login-error" id="lrError" hidden></div>' +
         '<div class="portal-actions"><button type="button" class="btn-sm btn-primary-sm" data-respond="approved">Approve</button>' +
         '<button type="button" class="btn-sm" data-respond="changes">Ask for changes</button>' +
@@ -339,13 +431,17 @@
         return '<tr><td><strong>v' + v.version + '</strong>' + (v.version === d.approved_version ? ' <span class="lib-tag lib-st-approved">Approved</span>' : '') + '</td>' +
           '<td>' + esc(v.file_name) + (v.note ? '<div class="note">' + esc(v.note) + '</div>' : '') + '</td>' +
           '<td class="note">' + esc(v.uploaded_by_name || '') + '<br>' + esc(D.fmtWhen(v.uploaded_at)) + '</td>' +
-          '<td><button type="button" class="btn-sm btn-primary-sm" data-file="' + esc(v.storage_path) + '">Open</button></td></tr>';
+          '<td class="lib-vbtns"><button type="button" class="btn-sm btn-primary-sm" data-file="' + esc(v.storage_path) + '">Open</button>' +
+            (v.version > 1 && canCompare(v) && prevOf(v) && canCompare(prevOf(v)) ? '<button type="button" class="btn-sm" data-compare="' + v.version + '">Compare with v' + prevOf(v).version + '</button>' : '') + '</td></tr>' +
+          (v.kept_approvals ? '<tr class="lib-vnote"><td></td><td colspan="3" class="note">Small fix: approvals were kept.</td></tr>' : '');
       }).join('') + '</tbody></table></div>' : '<p class="note">No file yet.</p>') +
+      '<div class="lib-compare" id="ldCompare" hidden></div>' +
       (locked ? '' : '<form class="admin-form lib-sub" id="ldVersion"><div class="admin-grid">' +
         '<label>Upload a new version<input type="file" id="lvFile" required></label>' +
         '<label>What changed (optional)<input type="text" id="lvNote" maxlength="1000"></label></div>' +
-        (d.status === 'in_review' ? '<p class="note" style="margin:8px 0 0">The review restarts with the new version: approvers are asked again.</p>' : '') +
-        (d.status === 'approved' ? '<p class="note" style="margin:8px 0 0">The new version will need approving again.</p>' : '') +
+        (d.status === 'in_review' || d.status === 'approved' ? '<fieldset class="lib-vis lib-kind"><legend>What kind of change is this?</legend>' +
+          '<label class="check"><input type="radio" name="lvKind" value="small"> <span><strong>Small fix</strong> &mdash; keep the approvals given so far' + (d.status === 'approved' ? ' (it stays approved)' : '') + ', and email the approvers what changed</span></label>' +
+          '<label class="check"><input type="radio" name="lvKind" value="big"> <span><strong>Big change</strong> &mdash; ' + (d.status === 'approved' ? 'it needs approving again' : 'everyone must approve again') + '</span></label></fieldset>' : '') +
         '<div class="member-login-error" id="lvError" hidden></div>' +
         '<div class="portal-actions"><button type="submit" class="btn-sm btn-primary-sm" id="lvSave">Upload version ' + (d.current_version + 1) + '</button></div></form>') +
       '</div>';
@@ -360,23 +456,31 @@
     }
     if (d.lib_approvers.length) {
       html += '<ul class="lib-approvers">' + d.lib_approvers.map(function (x) {
-        var current = x.decided_version === d.current_version;
-        var st = x.decision ? DECISION[x.decision] + (current ? '' : ' (an earlier version)') + ' &middot; ' + esc(D.fmtWhen(x.decided_at))
+        var older = x.decision && x.decided_version < d.current_version;
+        var st = x.decision ? DECISION[x.decision] + ' version ' + x.decided_version + (older ? ' <span class="lib-tag lib-soon">Changed since</span>' : '') + ' &middot; ' + esc(D.fmtWhen(x.decided_at))
                             : d.status === 'in_review' ? 'Waiting' + (x.notified_at ? '' : ' (not emailed yet)') : '';
-        return '<li class="lib-ap-' + (x.decision && current ? x.decision : 'waiting') + '"><strong>' + esc(x.name || personName(x.slip)) + '</strong>' +
+        return '<li class="lib-ap-' + (x.decision || 'waiting') + '"><strong>' + esc(x.name || personName(x.slip)) + '</strong>' +
           (st ? ' &mdash; <span class="note">' + st + '</span>' : '') +
-          (x.comment && current ? '<div class="lib-comment">' + esc(x.comment) + '</div>' : '') + '</li>';
+          (x.comment ? '<div class="lib-comment">' + esc(x.comment) + '</div>' : '') + '</li>';
       }).join('') + '</ul>';
     }
+    if (d.lib_responses.length) {
+      html += '<details class="lib-sub"' + (d.lib_responses.some(function (r) { return r.markup_path; }) ? ' open' : '') + '><summary class="btn-sm">All responses and marked-up copies (' + d.lib_responses.length + ')</summary>' +
+        '<ul class="lib-history">' + d.lib_responses.map(function (r) {
+          return '<li><span class="note">' + esc(D.fmtWhen(r.at)) + '</span> &middot; <strong>' + esc(r.name || personName(r.slip)) + '</strong> ' +
+            esc(DECISION[r.decision].toLowerCase()) + ' version ' + r.version +
+            (r.comment ? '<div class="lib-comment">' + esc(r.comment) + '</div>' : '') +
+            (r.markup_path ? '<div style="margin-top:6px"><button type="button" class="btn-sm btn-primary-sm" data-file="' + esc(r.markup_path) + '">Open marked-up copy</button> <span class="note">' + esc(r.markup_name) + '</span></div>' : '') + '</li>';
+        }).join('') + '</ul></details>';
+    }
     if (!locked) {
-      html += '<details class="lib-sub"' + (d.lib_approvers.length ? '' : ' open') + '><summary class="btn-sm">' + (d.lib_approvers.length ? 'Change approvers, due date or reminders' : 'Choose approvers') + '</summary>' +
+      html += '<details class="lib-sub"' + (d.lib_approvers.length ? '' : ' open') + '><summary class="btn-sm">' + (d.lib_approvers.length ? 'Change approvers or due date' : 'Choose approvers') + '</summary>' +
         '<form class="admin-form" id="ldReview"><div class="admin-grid">' +
           '<div class="full lib-checks"><span class="an-label">Approvers</span>' + allowed.map(function (p) {
             return '<label class="check"><input type="checkbox" value="' + esc(p.slip) + '"' + (chosen[p.slip] ? ' checked' : '') + '> ' + esc(p.name) + ' <span class="note">' + (p.is_board ? 'board' : 'admin') + '</span></label>';
           }).join('') + (d.visibility === 'board' ? '<p class="note full" style="margin:4px 0 0">Only board members can approve a board-only document.</p>' : '') + '</div>' +
           '<label>How many must approve<select id="lrRule">' + Object.keys(RULES).map(function (k) { return '<option value="' + k + '"' + (k === d.approval_rule ? ' selected' : '') + '>' + RULES[k] + '</option>'; }).join('') + '</select></label>' +
           '<label>Due date (optional)<input type="date" id="lrDue" value="' + esc(d.review_due || '') + '"></label>' +
-          '<label class="full">Reminder emails to approvers who haven’t responded, this many days before the due date<input type="text" id="lrRem" value="' + esc((d.review_reminders || []).join(', ')) + '" placeholder="3, 1, 0"></label>' +
         '</div><div class="member-login-error" id="lrSetError" hidden></div>' +
         '<div class="portal-actions"><button type="submit" class="btn-sm btn-primary-sm">Save</button></div></form></details>';
       html += '<div class="member-login-error" id="laError" hidden></div><div class="member-login-note" id="laDone" hidden></div><div class="portal-actions">' +
@@ -393,12 +497,45 @@
       var next = addMonths(d.review_by && d.review_by > today() ? d.review_by : today(), 12);
       html += '<div class="portal-card"><h3>Keeping it current</h3>' +
         '<p class="note" style="margin:-4px 0 10px">' + (d.review_by
-          ? (d.owner_slip ? esc(personName(d.owner_slip)) : esc(d.created_by_name || 'Whoever added it')) + ' gets reminder emails ' + esc((d.update_reminders || []).join(', ')) + ' days before ' + esc(D.fmtDay(d.review_by)) + ', then weekly if it’s overdue.'
-          : 'Set a review-by date (Edit details) to get reminders when it’s time to update this document.') + '</p>' +
+          ? 'Review by ' + esc(D.fmtDay(d.review_by)) + '. Confirming it&rsquo;s still current moves the date, and reminders start over for the new date.'
+          : 'Set a review-by date (Edit details) so reminders can go out when it&rsquo;s time to update this document.') + '</p>' +
         '<form class="admin-form" id="ldConfirm"><div class="admin-grid"><label>Still current? Next review on<input type="date" id="lcNext" value="' + next + '"></label></div>' +
         '<div class="member-login-error" id="lcError" hidden></div>' +
         '<div class="portal-actions"><button type="submit" class="btn-sm btn-primary-sm">Mark as still current</button></div></form></div>';
     }
+
+    // Reminders
+    html += '<div class="portal-card"><h3>Reminders</h3>' +
+      '<p class="note" style="margin:-4px 0 10px">Reminder emails for this document. Add as many as you like; each one picks when, who and how often. Approval reminders stop once the review is over or the person has responded; review-by reminders stop when the review-by date moves or the document is archived.</p>' +
+      (d.lib_reminders.length ? '<ul class="lib-reminders">' + d.lib_reminders.map(function (r) {
+        var off = (r.anchor === 'review_by' && !d.review_by) || (r.anchor === 'review_due' && (!d.review_due || d.status !== 'in_review'));
+        return '<li' + (off ? ' class="lib-rem-off"' : '') + '><div><strong>' + esc(describeReminder(r)) + '</strong>' +
+          (r.message ? '<div class="lib-comment">' + esc(r.message) + '</div>' : '') +
+          (off ? '<div class="note">Not active now: ' + (r.anchor === 'review_by' ? 'no review-by date is set.' : !d.review_due ? 'no approval due date is set.' : 'the document isn’t out for approval.') + '</div>' : '') +
+          '</div>' + (locked ? '' : '<button type="button" class="btn-sm btn-danger" data-del-rem="' + r.id + '" aria-label="Remove this reminder">Remove</button>') + '</li>';
+      }).join('') + '</ul>' : '<p class="note">No reminders.</p>') +
+      (locked ? '' : '<details class="lib-sub"><summary class="btn-sm">+ Add a reminder</summary>' +
+        '<form class="admin-form" id="ldRem"><div class="admin-grid">' +
+          '<label>When<select id="rmAnchor"><option value="review_by">Around the review-by date</option><option value="review_due">Around the approval due date</option><option value="date">On a specific date</option></select></label>' +
+          '<div class="lib-when" id="rmRel"><input type="number" id="rmN" min="0" max="400" value="7" aria-label="How many">' +
+            '<select id="rmUnit" aria-label="Days or weeks"><option value="1">days</option><option value="7">weeks</option></select>' +
+            '<select id="rmDir" aria-label="Before, after or on"><option value="-1">before</option><option value="1">after</option><option value="0">on the day</option></select></div>' +
+          '<label id="rmDateWrap" hidden>Date<input type="date" id="rmDate"></label>' +
+          '<label>Time (Eastern)<input type="time" id="rmTime" value="09:00" step="900"></label>' +
+          '<div class="full lib-checks" id="rmWho"><span class="an-label">Who gets it</span>' +
+            '<label class="check"><input type="checkbox" value="owner" checked> The owner</label>' +
+            '<label class="check"><input type="checkbox" value="pending"> Approvers who haven’t responded</label>' +
+            '<label class="check"><input type="checkbox" value="approvers"> All approvers</label>' +
+            '<label class="check"><input type="checkbox" value="board"> The whole board</label>' +
+            '<span class="an-label" style="margin-top:6px">Or specific people</span>' +
+            allowed.map(function (p) { return '<label class="check"><input type="checkbox" value="slip:' + esc(p.slip) + '"> ' + esc(p.name) + '</label>'; }).join('') +
+          '</div>' +
+          '<label>Repeat<select id="rmRepeat"><option value="">Once</option><option value="1">Every day</option><option value="3">Every 3 days</option><option value="7">Every week</option><option value="14">Every 2 weeks</option><option value="30">Every 30 days</option></select></label>' +
+          '<label id="rmMaxWrap" hidden>Up to how many times<input type="number" id="rmMax" min="1" max="52" value="4"></label>' +
+          '<label class="full">Message (optional)<textarea id="rmMsg" rows="2" maxlength="1000" placeholder="e.g. Please bring the signed copy to the next meeting."></textarea></label>' +
+        '</div><div class="member-login-error" id="rmError" hidden></div>' +
+        '<div class="portal-actions"><button type="submit" class="btn-sm btn-primary-sm">Add reminder</button></div></form></details>') +
+      '<div class="member-login-error" id="rmDelError" hidden></div></div>';
 
     // Publish
     if (d.status === 'approved' || d.published_document_id) {
@@ -453,9 +590,28 @@
       if (t.hasAttribute('data-respond')) {
         var dec = t.getAttribute('data-respond');
         if (dec === 'rejected' && !confirm('Reject "' + d.title + '"?')) return;
+        var mk = $('lrMarkup').files[0], mkPath = null;
+        if (mk && mk.size > 50 * 1024 * 1024) return showErr($('lrError'), 'That file is over 50 MB.');
         root.querySelectorAll('[data-respond]').forEach(function (b) { b.disabled = true; });
-        return after(rpc('lib_respond', { p_doc: d.id, p_decision: dec, p_comment: $('lrComment').value }), $('lrError'))
+        var up = mk ? sb.storage.from('library').upload(mkPath = d.id + '/markup/' + (mySlip || 'x') + '-' + Date.now() + '-' + safeName(mk.name), mk,
+          { contentType: mk.type || 'application/octet-stream', upsert: false }).then(function (r) { if (r.error) throw new Error('The upload failed: ' + r.error.message); })
+          : Promise.resolve();
+        return after(up.then(function () {
+          return rpc('lib_respond', { p_doc: d.id, p_decision: dec, p_comment: $('lrComment').value,
+            p_markup_path: mkPath, p_markup_name: mk ? mk.name : null, p_markup_mime: mk ? (mk.type || '') : null, p_markup_size: mk ? mk.size : null });
+        }).catch(function (err) {
+          if (mkPath) sb.storage.from('library').remove([mkPath]);
+          throw err;
+        }).then(function () {
+          // Emails go out only on a rejection, a request for changes, or full approval.
+          return invoke({ action: 'responded', doc_id: d.id }).catch(function () {});
+        }), $('lrError'))
           .then(function () { root.querySelectorAll('[data-respond]').forEach(function (b) { b.disabled = false; }); });
+      }
+      if (t.hasAttribute('data-compare')) return showCompare(d, +t.getAttribute('data-compare'), t);
+      if (t.hasAttribute('data-del-rem')) {
+        if (!confirm('Remove this reminder?')) return;
+        return after(rpc('lib_delete_reminder', { p_id: t.getAttribute('data-del-rem') }), $('rmDelError'));
       }
       var act = t.getAttribute('data-act');
       if (act === 'edit') { $('ldEdit').hidden = !$('ldEdit').hidden; return; }
@@ -478,7 +634,8 @@
       }
       if (act === 'delete') {
         if (!confirm('Delete "' + d.title + '" and all ' + d.lib_versions.length + ' version(s) permanently? This can’t be undone.')) return;
-        var paths = d.lib_versions.map(function (v) { return v.storage_path; });
+        var paths = d.lib_versions.map(function (v) { return v.storage_path; })
+          .concat(d.lib_responses.filter(function (r) { return r.markup_path; }).map(function (r) { return r.markup_path; }));
         return (paths.length ? sb.storage.from('library').remove(paths) : Promise.resolve({})).then(function (r) {
           if (r.error) throw new Error(r.error.message);
           return sb.from('lib_docs').delete().eq('id', d.id).select('id');
@@ -496,7 +653,7 @@
       var row = {
         title: $('leTitle').value.trim(), category: $('leCat').value, description: $('leDesc').value.trim(),
         owner_slip: $('leOwner').value || null, effective_date: $('leEffective').value || null,
-        review_by: $('leReviewBy').value || null, update_reminders: parseDays($('leUpdRem').value)
+        review_by: $('leReviewBy').value || null
       };
       if ($('leVis')) {
         row.visibility = $('leVis').value;
@@ -514,17 +671,61 @@
       var file = $('lvFile').files[0];
       if (!file) return showErr($('lvError'), 'Choose the file to upload.');
       if (file.size > 50 * 1024 * 1024) return showErr($('lvError'), 'That file is over 50 MB.');
+      var vf = e.target, wasReview = d.status === 'in_review', kindEl = vf.querySelector('input[name="lvKind"]:checked'), keep = !!kindEl && kindEl.value === 'small';
+      if (vf.querySelector('input[name="lvKind"]') && !kindEl) return showErr($('lvError'), 'Choose whether this is a small fix or a big change.');
       $('lvSave').disabled = true; $('lvSave').textContent = 'Uploading…';
-      var wasReview = d.status === 'in_review';
-      after(uploadVersion(d.id, file, $('lvNote').value).then(function () { if (wasReview) return notify(d.id); }), $('lvError'), wasReview ? noticeText : '');
+      after(uploadVersion(d.id, file, $('lvNote').value, keep).then(function () {
+        if (keep) return invoke({ action: 'changed', doc_id: d.id }).then(function (r) {
+          lastNotice = r.sent ? 'Emailed ' + r.sent + ' approver' + (r.sent === 1 ? '' : 's') + ' about the small fix.' : '';
+        }, function () {}).then(function () {
+          // If the small fix completed the approval, this sends the "Approved" email.
+          return invoke({ action: 'responded', doc_id: d.id }).catch(function () {});
+        });
+        if (wasReview) return notify(d.id);
+      }), $('lvError'), wasReview || keep ? noticeText : '').then(function () {
+        if ($('lvSave')) { $('lvSave').disabled = false; $('lvSave').textContent = 'Upload version ' + (d.current_version + 1); }
+      });
     };
     if ((f = $('ldReview'))) f.onsubmit = function (e) {
       e.preventDefault();
-      var slips = Array.prototype.map.call(f.querySelectorAll('.lib-checks input:checked'), function (c) { return c.value; });
+      var slips = Array.prototype.map.call(e.target.querySelectorAll('.lib-checks input:checked'), function (c) { return c.value; });
       var wasReview = d.status === 'in_review';
-      after(rpc('lib_set_review', { p_doc: d.id, p_slips: slips, p_rule: $('lrRule').value, p_due: $('lrDue').value || null, p_reminders: parseDays($('lrRem').value) })
+      after(rpc('lib_set_review', { p_doc: d.id, p_slips: slips, p_rule: $('lrRule').value, p_due: $('lrDue').value || null, p_reminders: null })
         .then(function () { if (wasReview) return notify(d.id); }), $('lrSetError'), wasReview ? noticeText : 'Saved.');
     };
+    if ((f = $('ldRem'))) {
+      var remForm = f;
+      var syncRem = function () {
+        var isDate = $('rmAnchor').value === 'date';
+        $('rmRel').hidden = isDate; $('rmDateWrap').hidden = !isDate;
+        var onDay = $('rmDir').value === '0';
+        $('rmN').disabled = $('rmUnit').disabled = onDay;
+        $('rmMaxWrap').hidden = !$('rmRepeat').value;
+        if (!remForm.dataset.touched) {
+          var due = $('rmAnchor').value === 'review_due';
+          remForm.querySelector('#rmWho input[value="owner"]').checked = !due;
+          remForm.querySelector('#rmWho input[value="pending"]').checked = due;
+        }
+      };
+      ['rmAnchor', 'rmDir', 'rmRepeat'].forEach(function (id) { $(id).addEventListener('change', syncRem); });
+      $('rmWho').addEventListener('change', function () { remForm.dataset.touched = '1'; });
+      syncRem();
+      remForm.onsubmit = function (e) {
+        e.preventDefault();
+        var anchor = $('rmAnchor').value, dir = +$('rmDir').value;
+        var who = Array.prototype.map.call(remForm.querySelectorAll('#rmWho input:checked'), function (c) { return c.value; });
+        if (!who.length) return showErr($('rmError'), 'Choose who gets the reminder.');
+        if (anchor === 'date' && !$('rmDate').value) return showErr($('rmError'), 'Choose the date.');
+        var n = Math.max(0, parseInt($('rmN').value, 10) || 0) * +$('rmUnit').value;
+        if (anchor !== 'date' && dir !== 0 && n > 400) return showErr($('rmError'), 'That’s more than 400 days.');
+        after(rpc('lib_add_reminder', {
+          p_doc: d.id, p_anchor: anchor, p_offset: anchor === 'date' || dir === 0 ? 0 : dir * n,
+          p_on_date: anchor === 'date' ? $('rmDate').value : null, p_time: $('rmTime').value || '09:00', p_recipients: who,
+          p_repeat_days: $('rmRepeat').value ? +$('rmRepeat').value : null, p_repeat_max: $('rmRepeat').value ? (+$('rmMax').value || 4) : 1,
+          p_message: $('rmMsg').value
+        }), $('rmError'));
+      };
+    }
     if ((f = $('ldConfirm'))) f.onsubmit = function (e) {
       e.preventDefault();
       after(rpc('lib_confirm_current', { p_doc: d.id, p_next: $('lcNext').value || null }), $('lcError'));
@@ -535,6 +736,29 @@
       if (pub && !confirm('Publish "' + d.title + '" publicly? Anyone visiting the website will be able to open it.')) return;
       after(invoke({ action: 'publish', doc_id: d.id, category: $('lpCat').value, is_public: pub }), $('lpError'));
     };
+  }
+
+  function showCompare(d, version, btn) {
+    var box = $('ldCompare'), nv = null, ov = null;
+    d.lib_versions.forEach(function (v) { if (v.version === version) nv = v; else if (v.version < version && (!ov || v.version > ov.version)) ov = v; });
+    if (!nv || !ov) return;
+    btn.disabled = true;
+    box.hidden = false;
+    box.innerHTML = '<p class="note">Comparing version ' + ov.version + ' with version ' + nv.version + '…</p>';
+    Promise.all([versionText(ov), versionText(nv)]).then(function (txt) {
+      var c = compareHtml(txt[0], txt[1]);
+      box.innerHTML = '<div class="lib-compare-head"><strong>Version ' + ov.version + ' &rarr; version ' + nv.version + '</strong> ' +
+        '<span class="note">' + (c.changes ? c.changes + ' place' + (c.changes === 1 ? '' : 's') + ' changed: <ins>added text</ins> &middot; <del>removed text</del>' : 'No changes to the text.') + '</span>' +
+        '<button type="button" class="btn-sm" data-close-compare>Close</button></div>' +
+        '<label class="check lib-only-changes"><input type="checkbox" id="cmpOnly" checked> Show only what changed</label>' +
+        '<div class="lib-compare-body only-changes">' + c.html + '</div>' +
+        '<p class="note" style="margin:8px 0 0">This compares the words only; formatting changes don’t show.</p>';
+      $('cmpOnly').onchange = function () { box.querySelector('.lib-compare-body').classList.toggle('only-changes', this.checked); };
+      box.querySelector('[data-close-compare]').onclick = function () { box.hidden = true; };
+      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }).catch(function (e) {
+      box.innerHTML = '<p class="member-login-error">' + esc(e.message || 'Couldn’t compare these versions.') + '</p>';
+    }).then(function () { btn.disabled = false; });
   }
 
   var lastNotice = '';
