@@ -624,8 +624,11 @@
         ? (canEditOnline(cur) ? '<button type="button" class="btn-sm btn-primary-sm" data-act="edit-online">Edit online</button> <span class="note">Edit version ' + cur.version + ' in your browser, then save it as a new version or as a suggestion for others to accept.' + (/\.docx$/i.test(cur.file_name) ? ' Word files are converted, so some formatting (headers, footers, page layout) won’t carry over.' : '') + '</span>'
           : '<span class="note">Online editing works with Word (.docx), PDF and text files. To edit this one online, upload it as one of those.</span>')
         : '<button type="button" class="btn-sm btn-primary-sm" data-act="write-online">Write it online</button> <span class="note">Or type the document here instead of uploading a file.</span>') + '<div class="member-login-error" id="loError" hidden></div></div>') +
-      (locked ? '' : '<form class="admin-form lib-sub" id="ldVersion"><div class="admin-grid">' +
-        '<label>Upload a new version<input type="file" id="lvFile" required></label>' +
+      // Uploading a replacement file is only offered when the document can't be worked on online
+      // (online editing is off, or a file type that can't be edited or converted). Otherwise the
+      // work happens on this document online; a different document is added as one of its own.
+      (locked || (d.editable && (!cur || canEditOnline(cur) || isPdf(cur))) ? '' : '<form class="admin-form lib-sub" id="ldVersion"><div class="admin-grid">' +
+        '<label>Upload an updated file<input type="file" id="lvFile" required></label>' +
         '<label>What changed (optional)<input type="text" id="lvNote" maxlength="1000"></label></div>' +
         (needKind ? kindRadios('lvKind') : '') +
         '<div class="member-login-error" id="lvError" hidden></div>' +
