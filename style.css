@@ -366,11 +366,8 @@ nav.main-nav a.active {
 #portalMember .portal-welcome > * { min-width: 0; max-width: 100%; }
 #portalMember .portal-welcome > div:first-child { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
 #portalMember .portal-welcome h3 { font-size: 1.25rem; margin: 0; }
-/* All the buttons in one row; if they don't fit, the row swipes sideways. */
-#portalMember .portal-welcome .portal-actions {
-  flex-wrap: nowrap; overflow-x: auto; gap: 8px; padding-bottom: 2px; scrollbar-width: none;
-}
-#portalMember .portal-welcome .portal-actions::-webkit-scrollbar { display: none; }
+/* The buttons wrap onto more rows when they don't fit on one. */
+#portalMember .portal-welcome .portal-actions { flex-wrap: wrap; gap: 8px; }
 #portalMember .portal-welcome .portal-actions > * { flex: none; padding: 8px 16px; font-size: 0.82rem; white-space: nowrap; }
 /* Oval links in the welcome box that jump to a section of the portal. */
 .portal-oval {
@@ -382,10 +379,18 @@ nav.main-nav a.active {
 .portal-oval:hover, .portal-oval:focus-visible { background: var(--white); color: var(--navy); outline: none; }
 @media (max-width: 640px) {
   /* Phones: keep the pinned box short. One row of buttons that swipes sideways. */
-  #portalMember .portal-welcome { padding: 12px 14px; gap: 8px; margin-bottom: 16px; }
-  #portalMember .portal-welcome h3 { font-size: 1.1rem; }
+  /* Phones: a compact box, with the buttons in an even grid of three across. */
+  #portalMember .portal-welcome { padding: 10px 12px; gap: 8px; margin-bottom: 14px; }
+  #portalMember .portal-welcome h3 { font-size: 1.05rem; }
   #portalMember .portal-welcome .note { display: none; }
-  #portalMember .portal-welcome .portal-actions > * { padding: 8px 14px; font-size: 0.8rem; }
+  #portalMember .portal-welcome .portal-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  #portalMember .portal-welcome .portal-actions > * {
+    padding: 7px 4px; font-size: 0.72rem; letter-spacing: 0.2px; text-align: center; justify-content: center;
+    white-space: normal; line-height: 1.2;
+  }
+  #portalMember .portal-welcome .portal-actions > [hidden] { display: none !important; }
+  /* Less space above the first box. */
+  section:has(> .portal-wrap) { padding-top: 16px; }
 }
 .portal-card .note, .admin-table .note { color: var(--muted); font-size: 0.85rem; }
 .inactive { color: #b3392f; font-weight: 600; }
@@ -1284,6 +1289,14 @@ footer.site-footer {
 }
 .page-hero h1 { margin: 0; font-size: clamp(1.8rem, 3.5vw, 2.6rem); }
 .page-hero p { color: #dce6f0; margin: 12px 0 0; max-width: 560px; }
+@media (max-width: 640px) {
+  /* Phones: a slim banner, so the page's own content starts higher up. */
+  .page-hero { padding: 16px 0 14px; }
+  .page-hero .eyebrow { font-size: 0.68rem; letter-spacing: 1.5px; margin-bottom: 2px; }
+  .page-hero h1 { font-size: 1.45rem; }
+  .page-hero p { font-size: 0.88rem; margin-top: 4px; }
+  body[data-member-portal] .page-hero p { display: none; }
+}
 
 .map-caption {
   text-align: center;
