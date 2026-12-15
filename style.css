@@ -2458,6 +2458,16 @@ html[data-buttons="square"] { --btn-radius: 3px; }
 .lib-tools input, .lib-tools select { padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: .92rem; background: #fff; }
 .lib-tools input { flex: 1 1 220px; }
 .lib-list { border-top: 1px solid var(--line); }
+/* The Library list uses the Marina Documents category boxes (.doc-section). */
+.doc-body.lib-list { border-top: none; padding: 0; }
+.doc-body.lib-list .lib-row { padding: 12px 16px; }
+.doc-body.lib-list .lib-row:last-child { border-bottom: none; }
+.doc-policies   { --doc-accent: #2d5f8a; --doc-tint: #e8f0f7; }
+.doc-contracts  { --doc-accent: #6b4e2e; --doc-tint: #f4eee6; }
+.doc-plans      { --doc-accent: #2f6f6a; --doc-tint: #e6f2f1; }
+.doc-todo       { --doc-accent: #b0412e; --doc-tint: #fbece9; }
+.lib-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 2px 14px; }
+.lib-cats label.check { margin: 3px 0; }
 .lib-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 8px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .lib-row:hover, .lib-row:focus-visible { background: #fafbfc; outline: none; }
 .lib-row.lib-todo { background: #fef8f7; }

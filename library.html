@@ -6,8 +6,8 @@
 <title>Document Library | New Bern Grand Marina</title>
 <meta name="description" content="Document Library for the board and admins.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=202612141837">
-<script src="site-look.js?v=202612141837"></script>
+<link rel="stylesheet" href="style.css?v=202612141904">
+<script src="site-look.js?v=202612141904"></script>
 </head>
 <body data-member-portal>
 
@@ -91,7 +91,10 @@
           <h3>Add a Document</h3>
           <div class="admin-grid">
             <label class="full">Title<input type="text" id="lnTitle" maxlength="200" required placeholder="e.g. Marina Rules and Regulations"></label>
-            <label>Category<select id="lnCat"></select></label>
+            <fieldset class="full lib-vis">
+              <legend>Categories &mdash; tick every one it belongs in</legend>
+              <div id="lnCats"></div>
+            </fieldset>
             <label>Owner (keeps it up to date)<select id="lnOwner"></select></label>
             <label class="full">Description (optional)<textarea id="lnDesc" rows="2" maxlength="2000"></textarea></label>
             <fieldset class="full lib-vis" id="lnVisBox">
@@ -167,9 +170,9 @@
   </a>
 </nav>
 <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
-<script src="member-login.js?v=202612141837"></script>
-<script src="member-data.js?v=202612141837"></script>
-<script src="minutes-tools.js?v=202612141837"></script>
-<script src="library.js?v=202612141837"></script>
+<script src="member-login.js?v=202612141904"></script>
+<script src="member-data.js?v=202612141904"></script>
+<script src="minutes-tools.js?v=202612141904"></script>
+<script src="library.js?v=202612141904"></script>
 </body>
 </html>

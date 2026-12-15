@@ -28,7 +28,8 @@
     confirmed: 'Confirmed still current', archived: 'Archived', unarchived: 'Unarchived', published: 'Published', unpublished: 'Unpublished',
     reminder_added: 'Reminder added', reminder_removed: 'Reminder removed',
     suggested: 'Suggested edits', suggestion_updated: 'Updated suggested edits', suggestion_accepted: 'Accepted suggested edits',
-    suggestion_declined: 'Declined suggested edits', suggestion_withdrawn: 'Withdrew suggested edits'
+    suggestion_declined: 'Declined suggested edits', suggestion_withdrawn: 'Withdrew suggested edits',
+    categories: 'Categories', editable: 'Online editing', imported: 'Moved from the Board page', earlier_review: 'Earlier review response'
   };
   var WHO = { owner: 'the owner', pending: 'approvers who haven’t responded', approvers: 'all approvers', board: 'the whole board' };
 
@@ -255,6 +256,16 @@
   function $(id) { return document.getElementById(id); }
   function esc(s) { return D.esc(s == null ? '' : s); }
   function catLabel(c) { for (var i = 0; i < CATS.length; i++) if (CATS[i][0] === c) return CATS[i][1]; return c; }
+  // A document can be in several categories; category is the first of them.
+  function docCats(d) { return d.categories && d.categories.length ? d.categories : [d.category]; }
+  function catBoxes(name, chosen) {
+    return '<div class="lib-cats">' + CATS.map(function (c) {
+      return '<label class="check"><input type="checkbox" name="' + name + '" value="' + c[0] + '"' + (chosen.indexOf(c[0]) > -1 ? ' checked' : '') + '> ' + esc(c[1]) + '</label>';
+    }).join('') + '</div>';
+  }
+  function checkedCats(root, name) {
+    return Array.prototype.map.call(root.querySelectorAll('input[name="' + name + '"]:checked'), function (x) { return x.value; });
+  }
   function today() { return new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date()); }
   function addMonths(ymd, n) {
     var p = ymd.split('-'), d = new Date(Date.UTC(+p[0], +p[1] - 1 + n, +p[2]));
@@ -413,7 +424,7 @@
     var opt = $('libFilter').querySelector('option[value="mine"]');
     opt.textContent = 'Waiting for my approval' + (mine ? ' (' + mine + ')' : '');
     var list = docs.filter(function (d) {
-      if (c && d.category !== c) return false;
+      if (c && docCats(d).indexOf(c) === -1) return false;
       if (q && (d.title + ' ' + d.description).toLowerCase().indexOf(q) === -1) return false;
       if (f === 'archived') return d.status === 'archived';
       if (d.status === 'archived') return false;
@@ -433,11 +444,14 @@
       return;
     }
     if (!list.length) { $('libList').innerHTML = '<p class="note" style="margin:0">No documents match.</p>'; return; }
-    $('libList').innerHTML = '<div class="lib-list">' + list.map(function (d) {
+    // Laid out like Marina Documents: a box per category, each listing its documents. A document in
+    // several categories is listed in each; ones waiting for my approval are also gathered at the top.
+    function row(d, inCat) {
       var rs = reviewState(d), a = myApproval(d);
+      var others = docCats(d).filter(function (x) { return x !== inCat; }).map(catLabel);
       return '<div class="lib-row' + (waitingOnMe(d) ? ' lib-todo' : '') + '" data-open="' + d.id + '" tabindex="0" role="link">' +
         '<div class="lib-row-main"><strong>' + esc(d.title) + '</strong>' +
-          '<div class="note">' + esc(catLabel(d.category)) + ' &middot; v' + d.current_version +
+          '<div class="note">' + (others.length ? (inCat ? 'Also in ' : '') + esc(others.join(', ')) + ' &middot; ' : '') + 'v' + d.current_version +
             (d.owner_slip ? ' &middot; Owner: ' + esc(personName(d.owner_slip)) : '') +
             (d.published_document_id ? ' &middot; Published' : '') + '</div></div>' +
         '<div class="lib-row-tags">' +
@@ -446,7 +460,19 @@
           (waitingOnMe(d) ? '<span class="lib-tag lib-you">Needs your approval</span>' : a && a.decision && d.status === 'in_review' ? '<span class="lib-tag">You: ' + esc(DECISION[a.decision]) + '</span>' : '') +
           (rs === 'overdue' ? '<span class="lib-tag lib-overdue">Review overdue</span>' : rs === 'soon' ? '<span class="lib-tag lib-soon">Review by ' + esc(D.fmtDay(d.review_by)) + '</span>' : '') +
         '</div></div>';
-    }).join('') + '</div>';
+    }
+    function section(cls, label, docsIn, inCat) {
+      return '<div class="doc-section ' + cls + '"><div class="doc-head"><h4>' + esc(label) + '</h4><span class="doc-count">' + docsIn.length + '</span></div>' +
+        '<div class="doc-body lib-list">' + docsIn.map(function (d) { return row(d, inCat); }).join('') + '</div></div>';
+    }
+    var waiting = f === 'mine' ? [] : list.filter(waitingOnMe);
+    $('libList').innerHTML = '<div class="doc-grid">' +
+      (waiting.length ? section('doc-todo', 'Waiting for your approval', waiting, '') : '') +
+      CATS.map(function (cat) {
+        if (c && cat[0] !== c) return '';
+        var inCat = list.filter(function (d) { return docCats(d).indexOf(cat[0]) > -1; });
+        return inCat.length ? section('doc-' + cat[0], cat[1], inCat, cat[0]) : '';
+      }).join('') + '</div>';
   }
 
   /* ---------- new document ---------- */
@@ -459,7 +485,7 @@
   }
 
   function setupNew() {
-    $('lnCat').innerHTML = CATS.map(function (c) { return '<option value="' + c[0] + '">' + esc(c[1]) + '</option>'; }).join('');
+    $('lnCats').innerHTML = catBoxes('lnCat', []);
     $('lnVisBox').hidden = !me.is_board;
     $('lnVisAdmin').hidden = !!me.is_board;
     $('libNewBtn').addEventListener('click', function () {
@@ -477,14 +503,15 @@
     $('libNewForm').addEventListener('submit', function (e) {
       e.preventDefault();
       var vis = me.is_board ? (document.querySelector('input[name="lnVis"]:checked') || {}).value : 'board_admins';
-      var file = $('lnFile').files[0];
+      var file = $('lnFile').files[0], cats = checkedCats($('libNewForm'), 'lnCat');
+      if (!cats.length) return showErr($('lnError'), 'Tick at least one category.');
       if (!vis) return showErr($('lnError'), 'Choose who can see it: Board only, or Board and admins.');
       if (!file) return showErr($('lnError'), 'Choose the file to upload.');
       if (file.size > 50 * 1024 * 1024) return showErr($('lnError'), 'That file is over 50 MB.');
       showErr($('lnError'), '');
       $('lnSave').disabled = true; $('lnSave').textContent = 'Uploading…';
       var row = {
-        title: $('lnTitle').value.trim(), category: $('lnCat').value, description: $('lnDesc').value.trim(),
+        title: $('lnTitle').value.trim(), category: cats[0], categories: cats, description: $('lnDesc').value.trim(),
         visibility: vis, owner_slip: $('lnOwner').value || null,
         effective_date: $('lnEffective').value || null, review_by: $('lnReviewBy').value || null,
         editable: $('lnEditable').checked
@@ -571,7 +598,7 @@
         (d.published_document_id ? '<span class="lib-tag lib-st-approved">Published</span>' : '') + '</div></div>' +
       (d.description ? '<p style="margin:8px 0 0;white-space:pre-wrap">' + esc(d.description) + '</p>' : '') +
       '<dl class="portal-details lib-facts">' +
-        '<dt>Category</dt><dd>' + esc(catLabel(d.category)) + '</dd>' +
+        '<dt>' + (docCats(d).length > 1 ? 'Categories' : 'Category') + '</dt><dd>' + esc(docCats(d).map(catLabel).join(', ')) + '</dd>' +
         '<dt>Owner</dt><dd>' + esc(d.owner_slip ? personName(d.owner_slip) : 'No one named (reminders go to ' + (d.created_by_name || 'whoever added it') + ')') + '</dd>' +
         '<dt>Effective</dt><dd>' + (d.effective_date ? esc(D.fmtDay(d.effective_date)) : '<span class="note">Not set</span>') + '</dd>' +
         '<dt>Review by</dt><dd>' + (d.review_by ? esc(D.fmtDay(d.review_by)) + (rs === 'overdue' ? ' <span class="lib-tag lib-overdue">Overdue</span>' : rs === 'soon' ? ' <span class="lib-tag lib-soon">Coming up</span>' : '') : '<span class="note">Not set</span>') + '</dd>' +
@@ -581,7 +608,7 @@
       '<div class="portal-actions"><button type="button" class="btn-sm" data-act="edit">Edit details</button></div>' +
       '<form class="admin-form lib-sub" id="ldEdit" hidden><div class="admin-grid">' +
         '<label class="full">Title<input type="text" id="leTitle" maxlength="200" required value="' + esc(d.title) + '"></label>' +
-        '<label>Category<select id="leCat">' + CATS.map(function (c) { return '<option value="' + c[0] + '"' + (c[0] === d.category ? ' selected' : '') + '>' + esc(c[1]) + '</option>'; }).join('') + '</select></label>' +
+        '<fieldset class="full lib-vis"><legend>Categories &mdash; tick every one it belongs in</legend>' + catBoxes('leCat', docCats(d)) + '</fieldset>' +
         '<label>Owner<select id="leOwner"></select></label>' +
         '<label class="full">Description<textarea id="leDesc" rows="3" maxlength="2000">' + esc(d.description) + '</textarea></label>' +
         (me.is_board ? '<label>Who can see it<select id="leVis"><option value="board"' + (d.visibility === 'board' ? ' selected' : '') + '>Board only</option>' +
@@ -912,8 +939,10 @@
     var f;
     if ((f = $('ldEdit'))) f.onsubmit = function (e) {
       e.preventDefault();
+      var cats = checkedCats(e.target, 'leCat');
+      if (!cats.length) return showErr($('leError'), 'Tick at least one category.');
       var row = {
-        title: $('leTitle').value.trim(), category: $('leCat').value, description: $('leDesc').value.trim(),
+        title: $('leTitle').value.trim(), category: cats[0], categories: cats, description: $('leDesc').value.trim(),
         owner_slip: $('leOwner').value || null, effective_date: $('leEffective').value || null,
         review_by: $('leReviewBy').value || null, editable: $('leEditable').checked
       };
