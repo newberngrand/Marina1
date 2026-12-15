@@ -448,11 +448,13 @@
       .order('doc_date', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false })
       .then(function (r) {
         boardDocs = r.data || [];
-        $('boardDocList').innerHTML = boardDocs.length ? '<ul class="doc-list">' + boardDocs.map(function (d, i) {
+        // The same colored box as a Marina Documents category.
+        $('boardDocList').innerHTML = '<div class="doc-section doc-board"><div class="doc-head"><h4>Board Documents</h4><span class="doc-count">' + boardDocs.length + '</span></div>' +
+          '<div class="doc-body">' + (boardDocs.length ? '<ul class="doc-list">' + boardDocs.map(function (d, i) {
           return '<li><button type="button" class="doc-link" data-bdoc="' + i + '">' + D.esc(d.title) + '</button>' +
             (d.doc_date ? ' <span class="note">&middot; ' + D.esc(D.fmtDay(d.doc_date)) + '</span>' : '') +
             (d.description ? '<div class="note">' + D.esc(d.description) + '</div>' : '') + '</li>';
-        }).join('') + '</ul>' : '<p class="note" style="margin:0">No board documents yet.</p>';
+        }).join('') + '</ul>' : '<p class="note" style="margin:0">No board documents yet.</p>') + '</div></div>';
       });
   }
   function setupBoardDocs() {

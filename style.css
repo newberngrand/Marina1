@@ -485,6 +485,10 @@ i.cal-social { background: #1f6b4a; } i.cal-game { background: #5b2d82; } i.cal-
 .doc-insurance  { --doc-accent: #9a3b2c; --doc-tint: #f9ebe8; }
 .doc-forms      { --doc-accent: #3c4954; --doc-tint: #eef0f2; }
 .doc-other      { --doc-accent: #5c6b7a; --doc-tint: #f2f4f6; }
+.doc-board      { --doc-accent: #8a6d1f; --doc-tint: #f7f1e1; }
+/* Admin tables inside a category box. */
+.doc-body .admin-table-wrap { margin: 0; }
+.doc-body .month-head { color: var(--doc-accent); }
 .doc-minutes .doc-year { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; margin: 8px 0; }
 .doc-minutes .doc-year[open] { padding-bottom: 10px; }
 .doc-minutes .doc-year summary { font-size: 1rem; color: var(--doc-accent); }

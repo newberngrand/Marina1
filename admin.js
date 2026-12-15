@@ -1357,9 +1357,11 @@
         } else {
           body = '<div class="admin-table-wrap"><table class="admin-table">' + head + '<tbody>' + list.map(docRow).join('') + '</tbody></table></div>';
         }
-        return '<div class="portal-card"><h3>' + c.label + ' <span class="count">(' + list.length + ')</span></h3>' + body + '</div>';
+        // The same colored category boxes as the members' Marina Documents.
+        return '<div class="doc-section doc-' + c.id + '"><div class="doc-head"><h4>' + D.esc(c.label) + '</h4><span class="doc-count">' + list.length + '</span></div>' +
+          '<div class="doc-body">' + body + '</div></div>';
       }).join('');
-      $('docList').innerHTML = html;
+      $('docList').innerHTML = '<div class="doc-grid">' + html + '</div>';
     });
   }
 
