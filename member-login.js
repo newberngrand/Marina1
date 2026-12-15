@@ -462,6 +462,7 @@
   // "Logged in as slip X" bar plus Log Out, shown on every page while signed in.
   function showSignedIn(user) {
     var slip = slipFromUser(user);
+    showBackBar();
     if (!slip || document.getElementById('memberBar')) return;
     var bar = document.createElement('div');
     bar.className = 'member-bar';
@@ -513,7 +514,42 @@
     return false;
   }
 
+  /* ---------- Back / Member Portal bar ----------
+     A slim bar at the bottom of the site header (so it stays on screen while scrolling):
+     "Back" when the visitor came from another page of this site, and "Member Portal" for
+     anyone logged in (except on the portal itself). Hidden when there's nothing to show. */
+  function backBar() {
+    var header = document.querySelector('header.site-header');
+    if (!header || window.top !== window.self || document.getElementById('backBar')) return;
+    var cameFrom = '';
+    try {
+      var ref = document.referrer ? new URL(document.referrer) : null;
+      if (ref && ref.origin === location.origin && ref.pathname !== location.pathname) cameFrom = ref.pathname;
+    } catch (e) {}
+    var onPortal = /member-portal\.html$/.test(location.pathname);
+    var bar = document.createElement('nav');
+    bar.className = 'back-bar';
+    bar.id = 'backBar';
+    bar.setAttribute('aria-label', 'Go back');
+    bar.innerHTML = '<div class="container">' +
+      (cameFrom ? '<a href="' + cameFrom.replace(/"/g, '') + '" class="back-pill" id="backBarBack">&larr; Back</a>' : '') +
+      (!onPortal ? '<a href="' + PORTAL_PAGE + '" class="back-pill" id="backBarPortal" hidden>Member Portal</a>' : '') +
+      '</div>';
+    header.appendChild(bar);
+    var back = document.getElementById('backBarBack');
+    // Going back keeps the earlier page as it was (where you'd scrolled to, what was open).
+    if (back) back.addEventListener('click', function (e) { if (history.length > 1) { e.preventDefault(); history.back(); } });
+    showBackBar();
+  }
+  function showBackBar() {
+    var bar = document.getElementById('backBar'), portal = document.getElementById('backBarPortal');
+    if (!bar) return;
+    if (portal) portal.hidden = !hasStoredSession();
+    bar.hidden = !bar.querySelector('.back-pill:not([hidden])');
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
+    backBar();
     // Public counts: every page view, Request a Slip button clicks, slip-finder searches.
     track('page_view', { type: 'page', label: document.title });
     document.addEventListener('click', function (e) {
@@ -534,6 +570,7 @@
     // A saved login that has sat unused for 30+ minutes ends before anything shows.
     if (hasStoredSession() && idleTooLong() && window.top === window.self) {
       clearLocalSession();
+      showBackBar();
       getClient().then(signOutHere).catch(function () {});
       showIdleNotice();
       if (document.body.hasAttribute('data-member-portal')) { window.location.replace('index.html?loggedout=idle'); return; }
@@ -546,6 +583,7 @@
           if (evt === 'SIGNED_OUT') {
             var bar = document.getElementById('memberBar');
             if (bar) bar.remove();
+            showBackBar();
           }
         });
         return sb.auth.getSession();
