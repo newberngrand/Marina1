@@ -57,9 +57,28 @@
     });
   }
 
+  // The welcome box is pinned just under the site header (style.css). Its ovals scroll to a
+  // section so the section's title lands just below the pinned box.
+  function pinWelcome() {
+    var header = document.querySelector('header.site-header'), box = document.querySelector('#portalMember .portal-welcome');
+    function setTop() { document.documentElement.style.setProperty('--hdr', (header ? header.offsetHeight : 0) + 'px'); }
+    setTop();
+    window.addEventListener('resize', setTop);
+    box.addEventListener('click', function (e) {
+      var a = e.target.closest('a.portal-oval');
+      if (!a) return;
+      var target = document.querySelector(a.getAttribute('href'));
+      if (!target) return;
+      e.preventDefault();
+      var stop = (header ? header.offsetHeight : 0) + box.offsetHeight + 12;
+      window.scrollTo({ top: target.getBoundingClientRect().top + window.pageYOffset - stop, behavior: 'smooth' });
+    });
+  }
+
   function renderAccount(sb, m) {
     $('portalLoading').hidden = true;
     $('portalMember').hidden = false;
+    pinWelcome();
     loadChatNotice(sb);
     setInterval(function () { if (document.visibilityState === 'visible') loadChatNotice(sb); }, 60000);
     $('portalWelcome').textContent = 'Welcome, ' + (m.owner_name || 'Member');
