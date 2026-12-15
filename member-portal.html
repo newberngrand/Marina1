@@ -6,8 +6,8 @@
 <title>Member Portal | New Bern Grand Marina</title>
 <meta name="description" content="New Bern Grand Marina member portal.">
 <meta name="robots" content="noindex, nofollow">
-<link rel="stylesheet" href="style.css?v=202612141906">
-<script src="site-look.js?v=202612141906"></script>
+<link rel="stylesheet" href="style.css?v=202612141913">
+<script src="site-look.js?v=202612141913"></script>
 </head>
 <body data-member-portal>
 
@@ -71,6 +71,11 @@
           <button type="button" class="btn btn-gold" id="portalLogout">Log Out</button>
         </div>
       </div>
+      <nav class="portal-jump" aria-label="Jump to a section">
+        <a href="#portalCalendarCard">Calendar</a>
+        <a href="#portalDocsCard" id="portalDocsJump">Documents</a>
+        <a href="#portalAccountCard">My Account</a>
+      </nav>
       <a class="chat-notice" id="portalChat" href="chat.html" hidden></a>
 
       <div class="portal-card">
@@ -78,7 +83,7 @@
         <div id="portalEvents"><p class="note">Loading&hellip;</p></div>
       </div>
 
-      <div class="portal-card">
+      <div class="portal-card" id="portalCalendarCard">
         <h3>Calendar</h3>
         <div id="portalCalendar" class="cal"><p class="note">Loading&hellip;</p></div>
       </div>
@@ -88,7 +93,7 @@
         <div id="portalDocs"><p class="note">Loading&hellip;</p></div>
       </div>
 
-      <div class="portal-card">
+      <div class="portal-card" id="portalAccountCard">
         <h3>My Account</h3>
         <dl class="portal-details">
           <dt>Logged in with</dt><dd id="portalSlip"></dd>
@@ -177,10 +182,10 @@
   </a>
 </nav>
 <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
-<script src="member-login.js?v=202612141906"></script>
-<script src="member-data.js?v=202612141906"></script>
-<script src="minutes-attach.js?v=202612141906"></script>
-<script src="portal-calendar.js?v=202612141906"></script>
-<script src="member-portal.js?v=202612141906"></script>
+<script src="member-login.js?v=202612141913"></script>
+<script src="member-data.js?v=202612141913"></script>
+<script src="minutes-attach.js?v=202612141913"></script>
+<script src="portal-calendar.js?v=202612141913"></script>
+<script src="member-portal.js?v=202612141913"></script>
 </body>
 </html>

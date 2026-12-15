@@ -28,7 +28,7 @@
             loadEvents(sb, m);
             // Marina Documents are for slip owners (and admins).
             if (m.is_admin || m.admin_rights || !m.member_class || m.member_class === 'certificated') loadDocs(sb);
-            else $('portalDocsCard').hidden = true;
+            else { $('portalDocsCard').hidden = true; $('portalDocsJump').hidden = true; }
           });
       });
     }).catch(function (err) {
