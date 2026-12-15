@@ -38,7 +38,7 @@
         MemberAuth.track('view_help');
         shared = !!x.shared;   // shared cruiser / transient login: don't list earlier requests (they may be someone else's)
         if (!shared) loadMine();
-        (x.name ? $('hfMessage') : $('hfName')).focus();
+        quietFocus(x.name ? $('hfMessage') : $('hfName'));
       });
     }).catch(function () {
       $('helpStatus').innerHTML = '<p style="margin:0">Something went wrong loading this page. Please call the marina office at (252) 638-0318.</p>';
@@ -88,8 +88,15 @@
       $('hfName').value = x.name || '';
       $('hfEmail').value = x.email || '';
       shared = true;   // no login: don't list earlier requests
-      (x.name ? $('hfMessage') : $('hfName')).focus();
+      quietFocus(x.name ? $('hfMessage') : $('hfName'));
     });
+  }
+
+  // Put the cursor in a box without scrolling the page to it; on phones and tablets, leave it
+  // (focusing would pop up the keyboard and jump the page).
+  function quietFocus(el) {
+    if (!el || (window.matchMedia && matchMedia('(pointer: coarse)').matches)) return;
+    try { el.focus({ preventScroll: true }); } catch (e) {}
   }
 
   function loadMine() {

@@ -108,7 +108,13 @@
       if (document.visibilityState === 'visible') { beat(); loadOnline(); poll(); markRead(); }
     });
     window.addEventListener('pagehide', function () { leave(); });
-    $('chText').focus();
+    quietFocus($('chText'));
+  }
+  // Put the cursor in a box without scrolling the page to it; on phones and tablets, leave it
+  // (focusing would pop up the keyboard and jump the page).
+  function quietFocus(el) {
+    if (!el || (window.matchMedia && matchMedia('(pointer: coarse)').matches)) return;
+    try { el.focus({ preventScroll: true }); } catch (e) {}
   }
 
   function wire() {
