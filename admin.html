@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin | New Bern Grand Marina</title>
 <meta name="robots" content="noindex, nofollow">
-<link rel="stylesheet" href="style.css?v=202612141942">
-<script src="site-look.js?v=202612141942"></script>
+<link rel="stylesheet" href="style.css?v=202612161028">
+<script src="site-look.js?v=202612161028"></script>
 </head>
 <body data-member-portal>
 
@@ -354,6 +354,16 @@
                 <label class="pr-only">Game ends on day 5 at
                   <input type="time" id="evGameEndTime" value="20:00">
                 </label>
+                <label class="pr-only">Email reminders to play
+                  <select id="evGameRemind">
+                    <option value="missed">Players who missed yesterday</option>
+                    <option value="all">Anyone who hasn&rsquo;t picked yet today</option>
+                    <option value="off">Off</option>
+                  </select>
+                </label>
+                <label class="pr-only" id="evGameRemindTimeWrap">Send them each game day at
+                  <input type="time" id="evGameRemindTime" value="10:00">
+                </label>
                 <label class="check pr-only" style="align-self:end"><input type="checkbox" id="evGamePractice"> Practice mode (admins move the game day by day; keep the event inactive while practicing)</label>
                 <div class="full an-docks">
                   <span class="an-label">Who can play</span>
@@ -487,6 +497,17 @@
               <tbody id="spRows"></tbody>
             </table>
           </div>
+        </div>
+
+        <div class="portal-card" id="remindPanel" hidden>
+          <div class="admin-panel-head" style="margin-bottom:6px">
+            <h3 style="margin:0" id="rmTitle">Send reminders</h3>
+            <span class="portal-actions" style="margin:0">
+              <button type="button" class="btn-sm" id="rmClose">Close</button>
+            </span>
+          </div>
+          <p class="note" id="rmStatus" style="margin:0 0 12px"></p>
+          <div id="rmBody"></div>
         </div>
 
         <div class="portal-card" id="voteResults" hidden>
@@ -1006,9 +1027,9 @@
 </footer>
 
 <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
-<script src="member-login.js?v=202612141942"></script>
-<script src="member-data.js?v=202612141942"></script>
-<script src="video-utils.js?v=202612141942"></script>
-<script src="admin.js?v=202612141942"></script>
+<script src="member-login.js?v=202612161028"></script>
+<script src="member-data.js?v=202612161028"></script>
+<script src="video-utils.js?v=202612161028"></script>
+<script src="admin.js?v=202612161028"></script>
 </body>
 </html>

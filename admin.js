@@ -125,6 +125,7 @@
     setupExclusions();
     setupAttachments();
     setupSignups();
+    setupReminders();
     $('evRows').addEventListener('click', function (e) {
       var b = e.target.closest('button[data-act]');
       if (!b) return;
@@ -134,6 +135,7 @@
       if (act === 'edit') openEventForm(ev);
       if (act === 'results') showResults(ev);
       if (act === 'signups') showSignups(ev);
+      if (act === 'remind') showReminders(ev);
       if (act === 'toggle') sb.from('events').update({ active: !ev.active }).eq('id', ev.id).then(loadEvents);
       var testVote = ev.event_type === 'vote' && ev.vote_test;
       if (act === 'clear' && testVote && confirm('Clear all ' + (voteCounts[ev.id] || 0) + ' ballots from the test vote "' + ev.title + '"? This cannot be undone.')) {
@@ -203,7 +205,8 @@
           if (ev.game_kind === 'harbor_hunt') gst = gs && now < gs ? 'Opens ' + D.fmtWhen(ev.starts_at) : ge && now > ge ? 'Finished' : 'Playable' + (ge ? ' until ' + D.fmtWhen(ev.ends_at) : '');
           voteInfo += '<div class="note"><strong>' + D.esc(D.gameLabel(ev.game_kind)) + '</strong> &middot; ' + gst +
             ' &middot; Players: ' + (ev.game_players || []).map(function (a) { return CLASS_SHORT[a] || a; }).join(', ') +
-            (ev.game_prize ? '<br>Prize: ' + D.esc(ev.game_prize) : '') + '</div>';
+            (ev.game_prize ? '<br>Prize: ' + D.esc(ev.game_prize) : '') +
+            (ev.game_kind === 'poker_run' ? '<br>Reminders: ' + remindText(ev) : '') + '</div>';
         }
         return '<tr' + (ev.active ? '' : ' class="row-inactive"') + '>' +
           '<td><a href="event.html?id=' + ev.id + '" target="_blank" rel="noopener"><strong>' + D.esc(ev.title) + '</strong></a>' +
@@ -217,6 +220,7 @@
           '<td class="row-actions">' +
             (isVote ? '<button type="button" class="btn-sm btn-primary-sm" data-act="results" data-id="' + ev.id + '">Results</button>' : '') +
             (ev.event_type === 'game' ? '<a class="btn-sm btn-primary-sm" href="' + D.gamePage(ev) + '" target="_blank" rel="noopener">' + (ev.game_kind === 'harbor_hunt' ? 'Play' : ev.game_practice ? 'Practice' : 'Open game') + '</a>' : '') +
+            (ev.event_type === 'game' && ev.game_kind === 'poker_run' && !ev.game_practice && gameLive(ev) ? '<button type="button" class="btn-sm" data-act="remind" data-id="' + ev.id + '">Send reminders</button>' : '') +
             (ev.signup_enabled ? '<button type="button" class="btn-sm btn-primary-sm" data-act="signups" data-id="' + ev.id + '">Sign-ups (' + (signupCounts[ev.id] || 0) + ')</button>' : '') +
             (isVote && ev.vote_test && voteCounts[ev.id] ? '<button type="button" class="btn-sm" data-act="clear" data-id="' + ev.id + '">Clear test ballots</button>' : '') +
             '<button type="button" class="btn-sm" data-act="edit" data-id="' + ev.id + '">Edit</button>' +
@@ -253,6 +257,9 @@
     setGameDays(ev && ev.game_days && ev.game_days.length === 5 ? ev.game_days : nextWeekdays());
     $('evGameEndTime').value = ev && ev.event_type === 'game' && ev.ends_at ? D.toLocalInput(ev.ends_at).slice(11) : '20:00';
     $('evGamePractice').checked = !!(ev && ev.game_practice);
+    // New Poker Runs remind players who missed yesterday; existing games keep their setting.
+    $('evGameRemind').value = ev && ev.event_type === 'game' ? (ev.game_remind || 'off') : 'missed';
+    $('evGameRemindTime').value = ev && ev.game_remind_time ? String(ev.game_remind_time).slice(0, 5) : '10:00';
     $('evGamePrize').value = ev ? (ev.game_prize || '') : '';
     var players = ev && ev.game_players && ev.game_players.length ? ev.game_players : ['certificated'];
     document.querySelectorAll('#evGamePlayers input').forEach(function (c) { c.checked = players.indexOf(c.value) !== -1; });
@@ -345,6 +352,8 @@
       row.ends_at = D.fromLocalInput(sorted[4] + 'T' + endTime);
       var wasPractice = !!(events.find(function (x) { return x.id === id; }) || {}).game_practice;
       row.game_practice = $('evGamePractice').checked;
+      row.game_remind = $('evGameRemind').value;
+      row.game_remind_time = $('evGameRemindTime').value || '10:00';
       if (wasPractice && !row.game_practice &&
           !confirm('Turning off practice mode starts the real game. All practice plays will be cleared first. Continue?')) return;
       clearPractice = wasPractice && !row.game_practice;
@@ -645,12 +654,79 @@
     $('evEndWrap').hidden = isGame && !solo;
     // Harbor Hunt has no game days or practice mode: just optional start and end times.
     document.querySelectorAll('.pr-only').forEach(function (el) { el.hidden = solo; });
+    if (!solo) $('evGameRemindTimeWrap').hidden = $('evGameRemind').value === 'off';
     $('evSoloNote').hidden = !solo;
     // A new Harbor Hunt starts off the calendar, unless the admin has set the box themselves.
     if (!calTouched) $('evCalendar').checked = !solo;
     var isSocial = $('evType').value === 'social';
     $('evSignup').hidden = !isSocial;
     $('evSignupOpts').hidden = !(isSocial && $('evSignupOn').checked);
+  }
+
+  /* ---------- Poker Run reminders ---------- */
+  function gameLive(ev) {
+    var now = new Date();
+    return (!ev.starts_at || new Date(ev.starts_at) <= now) && (!ev.ends_at || new Date(ev.ends_at) > now);
+  }
+  function remindText(ev) {
+    var w = ev.game_remind || 'off';
+    if (w === 'off') return 'off';
+    var t = String(ev.game_remind_time || '10:00').slice(0, 5).split(':'), h = +t[0];
+    var when = (h % 12 || 12) + ':' + t[1] + (h < 12 ? ' AM' : ' PM');
+    return (w === 'missed' ? 'players who missed yesterday' : 'anyone who hasn\u2019t picked') + ', ' + when + ' each game day';
+  }
+  var rmEvent = null;
+  function setupReminders() {
+    $('rmClose').addEventListener('click', function () { $('remindPanel').hidden = true; rmEvent = null; });
+    $('evGameRemind').addEventListener('change', updateBallotBox);
+    $('rmBody').addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-rm]');
+      if (b && rmEvent) sendReminders(rmEvent, b.getAttribute('data-rm'), b);
+    });
+  }
+  function showReminders(ev) {
+    rmEvent = ev;
+    $('rmTitle').textContent = 'Send reminders: ' + ev.title;
+    $('rmStatus').textContent = 'Loading\u2026';
+    $('rmBody').innerHTML = '';
+    $('remindPanel').hidden = false;
+    $('remindPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    sb.rpc('game_reminder_preview', { p_event: ev.id }).then(function (r) {
+      if (rmEvent !== ev) return;
+      if (r.error) { $('rmStatus').textContent = r.error.message; return; }
+      var d = r.data || {}, all = d.players || [];
+      if (!d.day) { $('rmStatus').textContent = 'Today isn\u2019t a game day, so there\u2019s nothing to remind anyone about.'; return; }
+      var missed = all.filter(function (p) { return p.missed; });
+      $('rmStatus').textContent = 'Game day ' + d.day + '. Automatic reminders: ' + remindText(ev) + '.';
+      function list(ps) {
+        return '<ul style="margin:6px 0 10px 20px">' + ps.map(function (p) {
+          return '<li>' + D.esc(p.name) + ' <span class="note">(' + p.picks_left + ' pick' + (p.picks_left === 1 ? '' : 's') + ' left' +
+            (p.has_email ? '' : ', no email on file') + (p.reminded ? ', already reminded today' : '') + ')</span></li>';
+        }).join('') + '</ul>';
+      }
+      var h = '<h4 style="margin:6px 0 0">Missed yesterday and haven\u2019t played today (' + missed.length + ')</h4>' +
+        (missed.length ? '<p class="note" style="margin:2px 0">If they miss today too, they\u2019re out of the game.</p>' + list(missed) +
+          '<button type="button" class="btn-sm btn-primary-sm" data-rm="missed" data-n="' + missed.length + '">' + (missed.length === 1 ? 'Email this player' : 'Email these ' + missed.length + ' players') + '</button>'
+          : '<p class="note" style="margin:2px 0">No one. Everyone who missed yesterday has already caught up.</p>');
+      h += '<h4 style="margin:18px 0 0">Everyone who hasn\u2019t picked yet today (' + all.length + ')</h4>' +
+        (all.length ? list(all) + '<button type="button" class="btn-sm" data-rm="all" data-n="' + all.length + '">' + (all.length === 1 ? 'Email this player' : 'Email all ' + all.length) + '</button>'
+          : '<p class="note" style="margin:2px 0">Everyone has made today\u2019s pick.</p>');
+      $('rmBody').innerHTML = h;
+    });
+  }
+  function sendReminders(ev, who, btn) {
+    var n = btn.getAttribute('data-n');
+    if (!confirm('Email a reminder to play now to ' + n + ' player' + (n === '1' ? '' : 's') + '?')) return;
+    btn.disabled = true; btn.textContent = 'Sending\u2026';
+    sb.functions.invoke('game-remind', { body: { action: 'send', event_id: ev.id, who: who } }).then(function (r) {
+      var d = r.data || {};
+      if (r.error || d.error) { alert('Couldn\u2019t send: ' + (d.error || r.error.message)); showReminders(ev); return; }
+      var msg = 'Sent ' + d.sent + ' reminder' + (d.sent === 1 ? '' : 's') + '.';
+      if (d.failed) msg += ' ' + d.failed + ' couldn\u2019t be sent.';
+      if (d.no_email && d.no_email.length) msg += ' No email on file for: ' + d.no_email.join(', ') + '.';
+      alert(msg);
+      showReminders(ev);
+    });
   }
 
   /* ---------- Sign-up sheets ---------- */
