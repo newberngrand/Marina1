@@ -355,6 +355,10 @@
                   <input type="time" id="evGameEndTime" value="20:00">
                 </label>
                 <label class="check pr-only" style="align-self:end"><input type="checkbox" id="evGamePractice"> Practice mode (admins move the game day by day; keep the event inactive while practicing)</label>
+                <label class="check pr-only" style="align-self:end"><input type="checkbox" id="evGameRemind"> Email a reminder to players who miss a day</label>
+                <label class="pr-only">Send missed-day reminders at
+                  <input type="time" id="evGameRemindTime" value="09:00" step="900">
+                </label>
                 <div class="full an-docks">
                   <span class="an-label">Who can play</span>
                   <div class="an-dock-boxes" id="evGamePlayers">
@@ -366,7 +370,7 @@
                 </div>
               </div>
               <p class="note" id="evSoloNote" style="margin:10px 0 0" hidden>Harbor Hunt is played one-on-one against the computer, as often as people like. It&rsquo;s playable from the Starts time above (or right away if left blank) until the Ends time (or until you turn the event off, if left blank). Each player picks how strong the computer captain is.</p>
-              <p class="note pr-only" style="margin:10px 0 0">Each game day runs midnight to midnight (Eastern), except day 5, which ends at the time above. Players can join until the end of day 2. Anyone who can play can also see it; you can tick more groups under "Who can see this" to let them follow along without playing.</p>
+              <p class="note pr-only" style="margin:10px 0 0">Each game day runs midnight to midnight (Eastern), except day 5, which ends at the time above. Players can join until the end of day 2. With missed-day reminders on, anyone who misses a day gets one email the next game day at the time above (if they haven&rsquo;t played yet), reminding them to pick two cards or be out. Practice games don&rsquo;t send emails. Anyone who can play can also see it; you can tick more groups under "Who can see this" to let them follow along without playing.</p>
             </fieldset>
             <fieldset class="full ballot-box" id="evBallot" hidden>
               <legend>Ballot</legend>

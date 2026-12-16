@@ -203,6 +203,7 @@
           if (ev.game_kind === 'harbor_hunt') gst = gs && now < gs ? 'Opens ' + D.fmtWhen(ev.starts_at) : ge && now > ge ? 'Finished' : 'Playable' + (ge ? ' until ' + D.fmtWhen(ev.ends_at) : '');
           voteInfo += '<div class="note"><strong>' + D.esc(D.gameLabel(ev.game_kind)) + '</strong> &middot; ' + gst +
             ' &middot; Players: ' + (ev.game_players || []).map(function (a) { return CLASS_SHORT[a] || a; }).join(', ') +
+            (ev.game_kind === 'poker_run' && ev.game_remind ? ' &middot; Missed-day reminders at ' + D.esc(String(ev.game_remind_time || '09:00').slice(0, 5)) : '') +
             (ev.game_prize ? '<br>Prize: ' + D.esc(ev.game_prize) : '') + '</div>';
         }
         return '<tr' + (ev.active ? '' : ' class="row-inactive"') + '>' +
@@ -253,6 +254,8 @@
     setGameDays(ev && ev.game_days && ev.game_days.length === 5 ? ev.game_days : nextWeekdays());
     $('evGameEndTime').value = ev && ev.event_type === 'game' && ev.ends_at ? D.toLocalInput(ev.ends_at).slice(11) : '20:00';
     $('evGamePractice').checked = !!(ev && ev.game_practice);
+    $('evGameRemind').checked = !!(ev && ev.game_remind);
+    $('evGameRemindTime').value = ev && ev.game_remind_time ? String(ev.game_remind_time).slice(0, 5) : '09:00';
     $('evGamePrize').value = ev ? (ev.game_prize || '') : '';
     var players = ev && ev.game_players && ev.game_players.length ? ev.game_players : ['certificated'];
     document.querySelectorAll('#evGamePlayers input').forEach(function (c) { c.checked = players.indexOf(c.value) !== -1; });
@@ -345,6 +348,8 @@
       row.ends_at = D.fromLocalInput(sorted[4] + 'T' + endTime);
       var wasPractice = !!(events.find(function (x) { return x.id === id; }) || {}).game_practice;
       row.game_practice = $('evGamePractice').checked;
+      row.game_remind = $('evGameRemind').checked;
+      row.game_remind_time = $('evGameRemindTime').value || '09:00';
       if (wasPractice && !row.game_practice &&
           !confirm('Turning off practice mode starts the real game. All practice plays will be cleared first. Continue?')) return;
       clearPractice = wasPractice && !row.game_practice;
