@@ -85,7 +85,8 @@
 
   // PDFs: their text is read with pdf.js and rebuilt into paragraphs (a PDF only stores lines of
   // text at positions on the page). Larger text becomes headings, bullet lines become lists, and
-  // page numbers are dropped. Scanned PDFs are pictures with no text, so they can't be converted.
+  // page numbers are dropped. Scanned PDFs are pictures with no text: those are read with text
+  // recognition instead (see "Photos and scanned PDFs" below).
   var PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/', pdfLoading = null;
   function loadPdfJs() {
     if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
@@ -111,7 +112,7 @@
       return chain.then(function () { return pdfItemsToHtml(all); });
     });
   }
-  function pdfItemsToHtml(pages) {
+  function pdfItemsToHtml(pages, emptyMsg) {
     var lines = [];
     pages.forEach(function (pgx, pi) {
       var items = pgx.items, cur = null, start = lines.length;
@@ -150,7 +151,9 @@
       return l.text && !/^(page\s*)?\d{1,4}(\s*(of|\/)\s*\d{1,4})?$/i.test(l.text);
     });
     if (lines.reduce(function (s, l) { return s + l.text.length; }, 0) < 20) {
-      throw new Error('This PDF has no text to convert; it’s probably a scanned image. Upload a Word copy instead, or use Write it online and type it in.');
+      var e = new Error(emptyMsg || 'This PDF has no text to convert.');
+      e.noText = true;
+      throw e;
     }
     // Body text size: the size most of the text is in. Line spacing: the usual gap between lines.
     var sizes = {};
@@ -192,21 +195,137 @@
     });
     return html + (inList ? '</ul>' : '');
   }
-  function pdfVersionHtml(v) {
-    return sb.storage.from('library').download(v.storage_path).then(function (r) {
-      if (r.error) throw new Error('Couldn’t read version ' + v.version + ': ' + r.error.message);
-      return pdfToHtml(r.data);
+  /* Photos and scanned PDFs: the text is recognized from the picture (OCR) with Tesseract.js, right in
+     the browser. It's free and nothing is sent anywhere, but it can misread things, so the copy always
+     gets checked before it's saved. Works best on a flat, well-lit, straight-on page of printed text.
+     The recognized lines go through the same paragraph/heading/list rebuilding as PDF text. */
+  function isImage(v) { return /\.(jpe?g|png|webp|gif|bmp|tiff?|heic|heif)$/i.test(v.file_name || ''); }
+  function canConvert(v) { return isPdf(v) || isImage(v); }
+  var TESS = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', tessLoading = null;
+  function loadTesseract() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    if (!tessLoading) tessLoading = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = TESS;
+      s.onload = function () { resolve(window.Tesseract); };
+      s.onerror = function () { tessLoading = null; reject(new Error('Couldn’t load text recognition. Check your internet connection.')); };
+      document.head.appendChild(s);
+    });
+    return tessLoading;
+  }
+  // A photo, drawn onto a canvas (the browser turns it the right way up), at most 3000 pixels across.
+  function imageToCanvas(blob, name) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(blob), img = new Image();
+      img.onload = function () {
+        var k = Math.min(1, 3000 / Math.max(img.naturalWidth, img.naturalHeight));
+        var c = document.createElement('canvas');
+        c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+        var g = c.getContext('2d');
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c);
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error(/\.hei[cf]$/i.test(name || '')
+          ? 'This photo is in Apple’s HEIC format, which this browser can’t open. Try again on an iPhone, iPad or Mac, or upload the photo as a JPG.'
+          : 'Couldn’t open this picture.'));
+      };
+      img.src = url;
     });
   }
-  // Make an editable copy of a PDF version: convert it, and open it in the editor to check and save.
+  // Read pages one at a time: getPage(n) gives page n's canvas (1-based). progress(text) shows how far along.
+  function ocrPages(count, getPage, progress) {
+    var worker = null, cur = 1, pages = [];
+    var label = function (pct) { return 'Reading ' + (count > 1 ? 'page ' + cur + ' of ' + count : 'the picture') + (pct != null ? '… ' + pct + '%' : '…'); };
+    progress('Loading text recognition…');
+    return loadTesseract().then(function (T) {
+      return T.createWorker('eng', 1, { logger: function (m) {
+        if (m.status === 'recognizing text') progress(label(Math.round((m.progress || 0) * 100)));
+      } });
+    }).then(function (w) {
+      worker = w;
+      var chain = Promise.resolve();
+      for (var n = 1; n <= count; n++) (function (n) {
+        chain = chain.then(function () { cur = n; progress(label()); return getPage(n); }).then(function (c) {
+          return worker.recognize(c, {}, { blocks: true }).then(function (r) {
+            var H = c.height, items = [];
+            (r.data.blocks || []).forEach(function (b) {
+              (b.paragraphs || []).forEach(function (pa) {
+                (pa.lines || []).forEach(function (l) {
+                  // Bullet dots are often read as », «, +, *, © or a lone e/o: put the dot back.
+                  var t = (l.text || '').replace(/\s+/g, ' ').trim()
+                    .replace(/^[»«+*·●▪■◦©®°](?= \S)/, '•').replace(/^[eo](?= [A-Z])/, '•');
+                  if (!t || l.confidence < 30) return;
+                  var h = (l.rowAttributes && l.rowAttributes.row_height) || (l.bbox.y1 - l.bbox.y0);
+                  // In the same shape as PDF text: y counts up from the bottom of the page.
+                  items.push({ str: t, transform: [1, 0, 0, h, l.bbox.x0, H - l.bbox.y1], width: l.bbox.x1 - l.bbox.x0, hasEOL: true });
+                });
+              });
+            });
+            pages.push({ items: items, height: H });
+            c.width = c.height = 0;
+          });
+        });
+      })(n);
+      return chain;
+    }).then(function () {
+      worker.terminate();
+      return pages;
+    }, function (e) {
+      if (worker) worker.terminate();
+      throw e;
+    });
+  }
+  var OCR_EMPTY = 'No text could be read from this. Try a clearer photo: flat, well lit, straight on, with the whole page in view.';
+  function imageToHtml(blob, name, progress) {
+    return ocrPages(1, function () { return imageToCanvas(blob, name); }, progress)
+      .then(function (pages) { return pdfItemsToHtml(pages, OCR_EMPTY); });
+  }
+  // A PDF with no text (a scan): draw each page and read it.
+  function scannedPdfToHtml(blob, progress) {
+    var pdf;
+    return loadPdfJs().then(function (lib) {
+      return blob.arrayBuffer().then(function (buf) { return lib.getDocument({ data: buf }).promise; });
+    }).then(function (doc) {
+      pdf = doc;
+      if (pdf.numPages > 40) throw new Error('This scanned PDF has ' + pdf.numPages + ' pages; text recognition is limited to 40. Split it into smaller files, or upload a Word copy.');
+      return ocrPages(pdf.numPages, function (n) {
+        return pdf.getPage(n).then(function (pg) {
+          var vp = pg.getViewport({ scale: Math.min(2.5, 2500 / Math.max(pg.view[2], pg.view[3])) });
+          var c = document.createElement('canvas');
+          c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+          var g = c.getContext('2d');
+          g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+          return pg.render({ canvasContext: g, viewport: vp }).promise.then(function () { return c; });
+        });
+      }, progress);
+    }).then(function (pages) { return pdfItemsToHtml(pages, OCR_EMPTY); });
+  }
+  // Text of a PDF or picture version -> { html, how: 'pdf' | 'scan' | 'photo' }.
+  function convertVersion(v, progress) {
+    return sb.storage.from('library').download(v.storage_path).then(function (r) {
+      if (r.error) throw new Error('Couldn’t read version ' + v.version + ': ' + r.error.message);
+      if (isImage(v)) return imageToHtml(r.data, v.file_name, progress).then(function (h) { return { html: h, how: 'photo' }; });
+      progress('Converting…');
+      return pdfToHtml(r.data).then(function (h) { return { html: h, how: 'pdf' }; }, function (e) {
+        if (!e.noText) throw e;
+        return scannedPdfToHtml(r.data, progress).then(function (h) { return { html: h, how: 'scan' }; });
+      });
+    });
+  }
+  // Make an editable copy of a PDF or picture version: convert it, and open it in the editor to check and save.
   function makeEditable(d, v, btn) {
     var err = $('loError');
     if (err) showErr(err, '');
-    if (btn) { btn.disabled = true; btn.textContent = 'Converting…'; }
-    return pdfVersionHtml(v).then(function (h) {
-      openEditor(d, { html: h, base: v.version, converted: 'pdf', versionOnly: true });
+    if (btn) btn.disabled = true;
+    var progress = function (t) { if (btn && btn.isConnected) btn.textContent = t; };
+    return convertVersion(v, progress).then(function (res) {
+      openEditor(d, { html: res.html, base: v.version, converted: res.how, versionOnly: true });
     }).catch(function (e) {
-      if (err) showErr(err, e.message || 'Couldn’t convert the PDF.'); else alert(e.message);
+      if (err) showErr(err, e.message || 'Couldn’t convert it.'); else alert(e.message);
     }).then(function () { if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = 'Make an editable copy'; } });
   }
   // Longest-common-subsequence diff of two token lists -> [['=', tok], ['-', tok], ['+', tok], ...].
@@ -527,7 +646,7 @@
           go(newId);
           // Open for editing and it's a PDF: make the editable copy now, for the uploader to check.
           var nd = byId(newId);
-          if (row.editable && nd && nd.lib_versions[0] && isPdf(nd.lib_versions[0])) makeEditable(nd, nd.lib_versions[0], document.querySelector('[data-act="make-editable"]'));
+          if (row.editable && nd && nd.lib_versions[0] && canConvert(nd.lib_versions[0])) makeEditable(nd, nd.lib_versions[0], document.querySelector('[data-act="make-editable"]'));
         });
       }).catch(function (err) {
         // Don't leave an empty document behind if the file didn't make it.
@@ -627,7 +746,7 @@
         '<form class="admin-form" id="ldRespond"><label class="full">Comment (needed if you ask for changes or reject)<textarea id="lrComment" rows="3" maxlength="4000"></textarea></label>' +
         // A marked-up copy only where the document can't be worked on online; otherwise approvers
         // suggest their wording changes online, on this document.
-        (d.editable && (!cur || canEditOnline(cur) || isPdf(cur)) ? '' :
+        (d.editable && (!cur || canEditOnline(cur) || canConvert(cur)) ? '' :
         '<label class="full">Your marked-up copy (optional) &mdash; e.g. the Word file with your Track Changes. It\u2019s attached to your response and doesn\u2019t replace the document.<input type="file" id="lrMarkup"></label>') +
         '<div class="member-login-error" id="lrError" hidden></div>' +
         '<div class="portal-actions"><button type="button" class="btn-sm btn-primary-sm" data-respond="approved">Approve</button>' +
@@ -652,15 +771,15 @@
       '<div class="lib-compare" id="ldCompare" hidden></div>' +
       (locked ? '' : '<div class="lib-online">' + (!d.editable
         ? '<span class="note">Not open for editing online. To allow it, tick “Open for editing online” in Edit details.</span>'
-        : cur && isPdf(cur) ? '<button type="button" class="btn-sm btn-primary-sm" data-act="make-editable">Make an editable copy</button> <span class="note">Version ' + cur.version + ' is a PDF, which can’t be edited directly. This converts its text into an editable copy for you to check and save as version ' + (cur.version + 1) + '; the PDF stays as version ' + cur.version + '. Scanned PDFs have no text and can’t be converted.</span>'
+        : cur && canConvert(cur) ? '<button type="button" class="btn-sm btn-primary-sm" data-act="make-editable">Make an editable copy</button> <span class="note">Version ' + cur.version + ' is ' + (isPdf(cur) ? 'a PDF' : 'a picture') + ', which can’t be edited directly. This ' + (isPdf(cur) ? 'converts its text' : 'reads the text in it') + ' into an editable copy for you to check and save as version ' + (cur.version + 1) + '; the ' + (isPdf(cur) ? 'PDF' : 'picture') + ' stays as version ' + cur.version + '.' + (isPdf(cur) ? ' A scanned PDF is read with text recognition, which takes longer.' : ' Text recognition takes a little while and can misread things, so check the copy carefully.') + '</span>'
         : cur
         ? (canEditOnline(cur) ? '<button type="button" class="btn-sm btn-primary-sm" data-act="edit-online">Edit online</button> <span class="note">Edit version ' + cur.version + ' in your browser, then save it as a new version or as a suggestion for others to accept.' + (/\.docx$/i.test(cur.file_name) ? ' Word files are converted, so some formatting (headers, footers, page layout) won’t carry over.' : '') + '</span>'
-          : '<span class="note">Online editing works with Word (.docx), PDF and text files. To edit this one online, upload it as one of those.</span>')
+          : '<span class="note">Online editing works with Word (.docx), PDF, text files and photos of documents. To edit this one online, upload it as one of those.</span>')
         : '<button type="button" class="btn-sm btn-primary-sm" data-act="write-online">Write it online</button> <span class="note">Or type the document here instead of uploading a file.</span>') + '<div class="member-login-error" id="loError" hidden></div></div>') +
       // Uploading a replacement file is only offered when the document can't be worked on online
       // (online editing is off, or a file type that can't be edited or converted). Otherwise the
       // work happens on this document online; a different document is added as one of its own.
-      (locked || (d.editable && (!cur || canEditOnline(cur) || isPdf(cur))) ? '' : '<form class="admin-form lib-sub" id="ldVersion"><div class="admin-grid">' +
+      (locked || (d.editable && (!cur || canEditOnline(cur) || canConvert(cur))) ? '' : '<form class="admin-form lib-sub" id="ldVersion"><div class="admin-grid">' +
         '<label>Upload an updated file<input type="file" id="lvFile" required></label>' +
         '<label>What changed (optional)<input type="text" id="lvNote" maxlength="1000"></label></div>' +
         (needKind ? kindRadios('lvKind') : '') +
@@ -1165,10 +1284,11 @@
         (o.versionOnly ? 'Editable copy of version ' + o.base + ' (PDF)' : o.suggestion ? 'Your suggested edits to version ' + o.base : o.base ? 'Starting from version ' + o.base : 'New document') + '</div></div>' +
         '<div class="lib-overlay-btns"><button type="button" class="btn-sm" data-cancel>Close</button></div></div>' +
       (o.converted === 'pdf' ? '<p class="lib-ed-note">Converted from the PDF. A PDF doesn’t keep paragraphs, lists or tables, so check this against the original (version ' + o.base + ') and fix anything that came out wrong, then save it as version ' + (d.current_version + 1) + '. The PDF stays as version ' + o.base + '. Once saved, people can edit it and suggest changes online.</p>' :
+       o.converted === 'photo' || o.converted === 'scan' ? '<p class="lib-ed-note">Read from the ' + (o.converted === 'photo' ? 'picture' : 'scanned PDF') + ' with text recognition. It can misread letters and numbers, especially on angled, shadowed or blurry pages, so check this carefully against the original (version ' + o.base + '), above all names, dates and amounts. Fix anything that came out wrong, then save it as version ' + (d.current_version + 1) + '. The ' + (o.converted === 'photo' ? 'picture' : 'PDF') + ' stays as version ' + o.base + '. Once saved, people can edit it and suggest changes online.</p>' :
        o.converted ? '<p class="lib-ed-note">Converted from Word so it can be edited here. Text, headings, lists and simple tables come across; headers, footers, page layout and some formatting don’t. Anyone who needs the exact Word layout can still upload a Word file.</p>' : '') +
       (stale ? '<p class="lib-warn">Version ' + d.current_version + ' was added after you made these edits. If your edits are accepted they replace it, so add anything important from version ' + d.current_version + ' too.</p>' : '') +
       '<div class="lib-ed-body"><textarea id="lxBody"></textarea></div>' +
-      '<div class="admin-form lib-ed-foot"><label class="full">What did you change? (optional)<input type="text" id="lxNote" maxlength="1000" value="' + esc(o.suggestion ? o.suggestion.note : o.converted === 'pdf' ? 'Editable copy converted from the PDF' : '') + '"></label>' +
+      '<div class="admin-form lib-ed-foot"><label class="full">What did you change? (optional)<input type="text" id="lxNote" maxlength="1000" value="' + esc(o.suggestion ? o.suggestion.note : o.converted === 'pdf' ? 'Editable copy converted from the PDF' : o.converted === 'photo' ? 'Editable copy read from the picture' : o.converted === 'scan' ? 'Editable copy read from the scanned PDF' : '') + '"></label>' +
       (needsKind(d) && !o.suggestion ? '<div class="lib-ed-kind">' + '<fieldset class="lib-vis lib-kind"><legend>If you save it as a new version, what kind of change is it?</legend>' +
         '<label class="check"><input type="radio" name="lxKind" value="small"> <span><strong>Small fix</strong> &mdash; keep the approvals given so far' + (d.status === 'approved' ? ' (it stays approved)' : '') + '</span></label>' +
         '<label class="check"><input type="radio" name="lxKind" value="big"> <span><strong>Big change</strong> &mdash; ' + (d.status === 'approved' ? 'it needs approving again' : 'everyone must approve again') + '</span></label></fieldset></div>' : '') +
