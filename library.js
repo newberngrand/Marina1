@@ -564,7 +564,8 @@
     }
     if (!list.length) { $('libList').innerHTML = '<p class="note" style="margin:0">No documents match.</p>'; return; }
     // Laid out like Marina Documents: a box per category, each listing its documents. A document in
-    // several categories is listed in each; ones waiting for my approval are also gathered at the top.
+    // several categories is listed in each. Ones waiting for my approval are listed only at the top
+    // (until I respond), so they don't look like duplicates.
     function row(d, inCat) {
       var rs = reviewState(d), a = myApproval(d);
       var others = docCats(d).filter(function (x) { return x !== inCat; }).map(catLabel);
@@ -589,7 +590,7 @@
       (waiting.length ? section('doc-todo', 'Waiting for your approval', waiting, '') : '') +
       CATS.map(function (cat) {
         if (c && cat[0] !== c) return '';
-        var inCat = list.filter(function (d) { return docCats(d).indexOf(cat[0]) > -1; });
+        var inCat = list.filter(function (d) { return docCats(d).indexOf(cat[0]) > -1 && waiting.indexOf(d) === -1; });
         return inCat.length ? section('doc-' + cat[0], cat[1], inCat, cat[0]) : '';
       }).join('') + '</div>';
   }
