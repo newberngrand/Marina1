@@ -397,6 +397,9 @@
     getClient: getClient, openLogin: openModal, slipEmail: slipEmail, hasSession: hasStoredSession,
     signOut: function () { return getClient().then(signOutHere, function () { clearLocalSession(); }); },
     logOut: logOut,
+    // Counts as activity for the 30-minute automatic logout. Text editors (TinyMCE) type
+    // inside their own frame, which the page's own activity listeners never hear.
+    stillHere: function () { markActive(false); },
     track: track,
     config: { url: SUPABASE_URL, key: SUPABASE_KEY }
   };

@@ -52,6 +52,8 @@
         setup: function (ed) {
           ed.on('init', function () { ed.setContent(html || ''); ed.undoManager.clear(); });
           ed.on('input change undo redo ExecCommand keyup', function () { if (editable) markDirty(); });
+          // Typing in the editor keeps you logged in (its frame hides these from the page).
+          ed.on('keydown input mousedown mousemove touchstart ScrollContent', function () { MemberAuth.stillHere(); });
         }
       });
     }).then(function (eds) { editor = eds[0]; });

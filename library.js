@@ -1317,6 +1317,8 @@
         setup: function (ed) {
           ed.on('init', function () { ed.setContent(o.html || ''); ed.undoManager.clear(); ed.focus(); });
           ed.on('input change undo redo ExecCommand keyup', function () { dirty = true; });
+          // Typing in the editor keeps you logged in (its frame hides these from the page).
+          ed.on('keydown input mousedown mousemove touchstart ScrollContent', function () { MemberAuth.stillHere(); });
         }
       });
     }).then(function (eds) { editor = eds[0]; }).catch(function (err) { showErr($('lxError'), err.message || 'Couldn’t load the editor.'); });
