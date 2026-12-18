@@ -2617,11 +2617,11 @@ html[data-buttons="square"] { --btn-radius: 3px; }
 .app-tile-name { margin-top: 14px; font-weight: 700; color: var(--navy); }
 .app-tile-tag { font-size: .88rem; color: var(--muted); }
 .apps-more { margin-top: 30px; color: var(--muted); }
-.app-intro { display: flex; gap: 30px; align-items: flex-start; margin-bottom: 36px; }
+.app-intro { display: flex; gap: 30px; align-items: flex-start; }
 .app-intro-icon { width: 140px; height: 140px; border-radius: 30px; flex: none; box-shadow: var(--shadow); }
 .app-intro h2 { margin-top: 0; color: var(--navy); }
 .app-get-btn { cursor: default; opacity: .85; }
-.app-banner { border-radius: var(--radius); box-shadow: var(--shadow); width: 100%; }
+.app-banner { margin-bottom: 36px; border-radius: var(--radius); box-shadow: var(--shadow); width: 100%; }
 .app-step { display: grid; grid-template-columns: 240px 1fr; gap: 34px; align-items: start; padding: 28px 0; border-top: 1px solid var(--line); }
 .app-step:first-of-type { border-top: 0; }
 .app-step > img { width: 240px; border-radius: 22px; border: 6px solid var(--navy); box-shadow: var(--shadow); background: #fff; }
