@@ -20,6 +20,7 @@
       var hero = document.querySelector('.page-hero');
       hero.querySelector('h1').textContent = 'Suggest a Useful App';
       hero.querySelector('h1').nextElementSibling.textContent = 'Know an app other boaters would love? Tell us about it and we may add it to our Useful Apps page.';
+      var alert = document.querySelector('#helpBody .board-alert'); if (alert) alert.hidden = true;
       $('hfMessage').placeholder = 'The app\u2019s name, a link to it (or where to find it), and what it\u2019s good for.';
     }
     MemberAuth.getClient().then(function (client) {
@@ -29,7 +30,7 @@
       if (!r.data.session && linkToken) return openFromLink();
       if (!r.data.session) {
         $('helpStatus').innerHTML = '<p style="margin:0">Please log in with your slip (or your cruiser login) to ' + (appSuggest ? 'send a suggestion' : 'request help') + '. ' +
-          'Or call the marina office at <a href="tel:+12526380318">(252) 638-0318</a>.</p>' +
+          (appSuggest ? '</p>' : 'Or call the marina office at <a href="tel:+12526380318">(252) 638-0318</a>.</p>') +
           '<div class="portal-actions"><button type="button" class="btn btn-gold" id="hpLogin">Marina Login</button></div>';
         $('hpLogin').addEventListener('click', function () { MemberAuth.openLogin('login'); });
         return;
@@ -52,7 +53,7 @@
         quietFocus(x.name ? $('hfMessage') : $('hfName'));
       });
     }).catch(function () {
-      $('helpStatus').innerHTML = '<p style="margin:0">Something went wrong loading this page. Please call the marina office at (252) 638-0318.</p>';
+      $('helpStatus').innerHTML = '<p style="margin:0">Something went wrong loading this page. ' + (appSuggest ? 'Please try again later.' : 'Please call the marina office at (252) 638-0318.') + '</p>';
     });
 
     $('helpForm').addEventListener('submit', function (e) {
