@@ -2634,3 +2634,7 @@ html[data-buttons="square"] { --btn-radius: 3px; }
   .app-step > img { width: 70%; max-width: 260px; }
   .app-step-icon { width: auto; }
 }
+.app-step.app-step-two { grid-template-columns: 440px 1fr; }
+.app-step-pics { display: flex; gap: 16px; }
+.app-step-pics img { width: calc(50% - 8px); border-radius: 22px; border: 6px solid var(--navy); box-shadow: var(--shadow); background: #fff; }
+@media (max-width: 900px) { .app-step.app-step-two { grid-template-columns: 1fr; justify-items: center; } .app-step-pics { max-width: 460px; } }
