@@ -2665,3 +2665,4 @@ html[data-buttons="square"] { --btn-radius: 3px; }
 .install-help h3 { color: var(--navy); }
 .install-help li { margin-bottom: 8px; }
 @media (max-width: 600px) { .install-step { padding: 16px; gap: 12px; } .install-btn { display: block; text-align: center; } }
+.install-alt { margin: 14px 0 0 !important; font-size: .9rem; color: var(--muted); } .install-alt a { color: var(--teal); text-decoration: underline; }
