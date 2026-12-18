@@ -6,18 +6,29 @@
   // Opened from an email's Help Desk button (go.html adds ?t=<personal token>): no login needed.
   // Read it now, before the login script tidies it out of the address bar.
   var linkToken = (function () { var t = new URLSearchParams(location.search).get('t') || ''; return /^[0-9a-f-]{36}$/i.test(t) ? t : ''; })();
+  // help.html?topic=app opens it as "Suggest a Useful App" (linked from the Useful Apps page).
+  var appSuggest = new URLSearchParams(location.search).get('topic') === 'app';
+  var APP_TOPIC = 'Suggest a useful app';
   function $(id) { return document.getElementById(id); }
   var STATUS = { new: 'Sent', open: 'Being handled', done: 'Done' };
 
   document.addEventListener('DOMContentLoaded', function () {
-    $('hfTopic').innerHTML = D.HELP_TOPICS.map(function (t) { return '<option' + (t === 'Other' ? ' selected' : '') + '>' + D.esc(t) + '</option>'; }).join('');
+    var pick = appSuggest ? APP_TOPIC : 'Other';
+    $('hfTopic').innerHTML = D.HELP_TOPICS.map(function (t) { return '<option' + (t === pick ? ' selected' : '') + '>' + D.esc(t) + '</option>'; }).join('');
+    if (appSuggest) {
+      document.title = 'Suggest a Useful App | New Bern Grand Marina';
+      var hero = document.querySelector('.page-hero');
+      hero.querySelector('h1').textContent = 'Suggest a Useful App';
+      hero.querySelector('h1').nextElementSibling.textContent = 'Know an app other boaters would love? Tell us about it and we may add it to our Useful Apps page.';
+      $('hfMessage').placeholder = 'The app\u2019s name, a link to it (or where to find it), and what it\u2019s good for.';
+    }
     MemberAuth.getClient().then(function (client) {
       sb = client;
       return sb.auth.getSession();
     }).then(function (r) {
       if (!r.data.session && linkToken) return openFromLink();
       if (!r.data.session) {
-        $('helpStatus').innerHTML = '<p style="margin:0">Please log in with your slip (or your cruiser login) to request help. ' +
+        $('helpStatus').innerHTML = '<p style="margin:0">Please log in with your slip (or your cruiser login) to ' + (appSuggest ? 'send a suggestion' : 'request help') + '. ' +
           'Or call the marina office at <a href="tel:+12526380318">(252) 638-0318</a>.</p>' +
           '<div class="portal-actions"><button type="button" class="btn btn-gold" id="hpLogin">Marina Login</button></div>';
         $('hpLogin').addEventListener('click', function () { MemberAuth.openLogin('login'); });

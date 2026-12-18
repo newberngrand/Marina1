@@ -126,6 +126,7 @@ nav.main-nav a {
   transition: color 0.15s, border-color 0.15s;
   white-space: nowrap;
 }
+nav.main-nav a.nav-menu-only { display: none; }
 nav.main-nav a:hover,
 nav.main-nav a.active {
   color: var(--white);
@@ -1352,6 +1353,8 @@ footer.site-footer {
   nav.main-nav a:nth-child(6) { order: 6; }
   nav.main-nav a:nth-child(7) { order: 7; }
   nav.main-nav a:nth-child(8) { order: 8; }
+  nav.main-nav a:nth-child(9) { order: 9; }
+  nav.main-nav a.nav-menu-only { display: block; }
 }
 
 @media (max-width: 720px) {
@@ -2666,3 +2669,7 @@ html[data-buttons="square"] { --btn-radius: 3px; }
 .install-help li { margin-bottom: 8px; }
 @media (max-width: 600px) { .install-step { padding: 16px; gap: 12px; } .install-btn { display: block; text-align: center; } }
 .install-alt { margin: 14px 0 0 !important; font-size: .9rem; color: var(--muted); } .install-alt a { color: var(--teal); text-decoration: underline; }
+.apps-suggest { margin-top: 40px; max-width: 640px; padding: 24px 26px; border-radius: var(--radius); background: var(--sand); border-left: 4px solid var(--gold); }
+.apps-suggest h3 { margin: 0 0 6px; color: var(--navy); }
+.apps-suggest-note { margin: 14px 0 0; font-size: .9rem; color: var(--muted); }
+.apps-suggest-note a { color: var(--teal); text-decoration: underline; }
