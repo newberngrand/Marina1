@@ -2650,3 +2650,17 @@ html[data-buttons="square"] { --btn-radius: 3px; }
 .app-step-shot { width: 240px; margin-top: 8px; border-radius: 22px; border: 6px solid var(--navy); box-shadow: var(--shadow); background: #fff; }
 .section-head + .app-step-full { border-top: 0; }
 .app-step-pics-under { max-width: 500px; margin-top: 8px; }
+.app-install { border-top: 1px solid var(--line); }
+.install-tip { max-width: 760px; margin: 0 auto 28px; padding: 14px 18px; border-left: 4px solid var(--gold); background: var(--sand); border-radius: 6px; }
+.install-steps { list-style: none; padding: 0; margin: 0 auto; max-width: 760px; display: grid; gap: 18px; }
+.install-step { display: flex; gap: 18px; padding: 22px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--white); box-shadow: var(--shadow); }
+.install-step h3 { margin: 4px 0 6px; color: var(--navy); }
+.install-step p { margin: 0 0 14px; }
+.install-num { flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--navy); color: #fff; font-weight: 700; font-size: 1.25rem; display: flex; align-items: center; justify-content: center; }
+.install-btn { font-size: 1.05rem; }
+.install-step-off { opacity: .55; }
+.install-btn-off { background: var(--line); color: var(--muted); cursor: default; }
+.install-help { max-width: 760px; margin: 30px auto 0; }
+.install-help h3 { color: var(--navy); }
+.install-help li { margin-bottom: 8px; }
+@media (max-width: 600px) { .install-step { padding: 16px; gap: 12px; } .install-btn { display: block; text-align: center; } }
