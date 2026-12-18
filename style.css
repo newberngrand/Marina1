@@ -2638,3 +2638,10 @@ html[data-buttons="square"] { --btn-radius: 3px; }
 .app-step-pics { display: flex; gap: 16px; }
 .app-step-pics img { width: calc(50% - 8px); border-radius: 22px; border: 6px solid var(--navy); box-shadow: var(--shadow); background: #fff; }
 @media (max-width: 900px) { .app-step.app-step-two { grid-template-columns: 1fr; justify-items: center; } .app-step-pics { max-width: 460px; } }
+.app-plan { padding: 6px 0 30px; }
+.app-plan-lead { max-width: 760px; }
+.app-plan-pics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; max-width: 760px; }
+.app-plan-pics figure { margin: 0; }
+.app-plan-pics img { width: 100%; border-radius: 22px; border: 6px solid var(--navy); box-shadow: var(--shadow); background: #fff; }
+.app-plan-pics figcaption { margin-top: 10px; font-size: .92rem; color: var(--muted); }
+@media (max-width: 600px) { .app-plan-pics { gap: 10px; } .app-plan-pics img { border-width: 3px; border-radius: 12px; } .app-plan-pics figcaption { font-size: .8rem; } }
