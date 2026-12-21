@@ -2688,3 +2688,18 @@ html[data-buttons="square"] { --btn-radius: 3px; }
   .event-item .badge { flex-basis: 100%; align-self: flex-start; max-width: max-content; }
   .event-thumb { width: 72px; height: 56px; }
 }
+
+/* Useful Apps: phone-type switch and store tiles */
+.apps-switch { display: none; gap: 6px; padding: 5px; margin: 0 0 26px; border-radius: 999px; background: var(--sand); width: max-content; max-width: 100%; }
+.apps-switch.on { display: inline-flex; }
+.apps-switch button { border: 0; background: none; padding: 10px 22px; border-radius: 999px; font: inherit; font-weight: 700; color: var(--muted); cursor: pointer; }
+.apps-switch button[aria-selected="true"] { background: var(--navy); color: #fff; }
+.apps-switch.on ~ .apps-group .apps-group-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.apps-group-head { margin: 10px 0 18px; color: var(--navy); font-size: 1.3rem; }
+.apps-group + .apps-group { margin-top: 36px; }
+.app-tile-icon { width: 112px; height: 112px; border-radius: 24px; display: flex; align-items: center; justify-content: center; color: #fff; box-shadow: 0 6px 16px rgba(11,37,64,.18); }
+.app-tile-icon svg { width: 56px; height: 56px; }
+.app-tile-store { margin-top: 8px; font-size: .8rem; font-weight: 700; color: var(--teal); letter-spacing: .3px; }
+.app-tile-ours .app-tile-store { color: var(--gold-dark); }
+.apps-note { margin-top: 22px; color: var(--muted); font-size: .92rem; }
+.apps-switch.on ~ .apps-group { margin-top: 0; }
