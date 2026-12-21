@@ -2673,3 +2673,18 @@ html[data-buttons="square"] { --btn-radius: 3px; }
 .apps-suggest h3 { margin: 0 0 6px; color: var(--navy); }
 .apps-suggest-note { margin: 14px 0 0; font-size: .9rem; color: var(--muted); }
 .apps-suggest-note a { color: var(--teal); text-decoration: underline; }
+
+/* Event pictures */
+.event-item > div { flex: 1; min-width: 0; }
+.event-thumb { flex: none; width: 96px; height: 72px; border-radius: 8px; overflow: hidden; background: var(--sand); box-shadow: 0 2px 8px rgba(11,37,64,.15); }
+.event-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.event-thumb:hover { box-shadow: 0 0 0 2px var(--gold); }
+.event-picture { display: block; width: 100%; max-width: 720px; margin: 0 0 18px; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.event-picture img { width: 100%; max-height: 420px; object-fit: cover; border-radius: var(--radius); box-shadow: var(--shadow); }
+.ev-pic-row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.ev-pic-preview { width: 160px; height: 110px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+@media (max-width: 720px) {
+  .event-item { flex-direction: row; flex-wrap: wrap; }
+  .event-item .badge { flex-basis: 100%; align-self: flex-start; max-width: max-content; }
+  .event-thumb { width: 72px; height: 56px; }
+}

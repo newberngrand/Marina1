@@ -53,6 +53,16 @@
       (ev.details ? D.richText(ev.details) : '');
     $('evStatus').hidden = true;
     $('evBody').hidden = false;
+    if (ev.image_path) {
+      sb.storage.from('event-images').createSignedUrl(ev.image_path, 3600).then(function (r) {
+        if (!r.data) return;
+        var url = r.data.signedUrl;
+        $('evPictureImg').src = url;
+        $('evPictureImg').alt = ev.title;
+        $('evPicture').hidden = false;
+        $('evPicture').onclick = function () { D.openViewer(url, ev.title); };
+      });
+    }
   }
 
   function loadBallot() {

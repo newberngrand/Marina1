@@ -124,6 +124,7 @@
     setupResults();
     setupExclusions();
     setupAttachments();
+    setupEventPicture();
     setupSignups();
     setupReminders();
     $('evRows').addEventListener('click', function (e) {
@@ -153,6 +154,7 @@
             if (!r.error) {
               var own = (a.data || []).filter(function (x) { return !x.document_id; }).map(function (x) { return x.storage_path; });
               if (own.length) sb.storage.from('marina-docs').remove(own);
+              if (ev.image_path) sb.storage.from('event-images').remove([ev.image_path]);
             }
             return r;
           });
@@ -233,6 +235,7 @@
 
   function openEventForm(ev) {
     $('evFormTitle').textContent = ev ? 'Edit Event' : 'Add Event';
+    resetEventPicture(ev);
     $('evId').value = ev ? ev.id : '';
     $('evTitle').value = ev ? ev.title : '';
     $('evType').value = ev ? ev.event_type : 'meeting';
@@ -388,6 +391,8 @@
       return (isVoteNow ? saveExclusions(eid) : Promise.resolve(null)).then(function (p1) {
         return saveAttachments(eid).then(function (p2) { return p1 || p2; });
       }).then(function (problem) {
+        return saveEventPicture(eid).then(function (p3) { return problem || p3; });
+      }).then(function (problem) {
         if (problem) return showErr($('evError'), 'The event was saved, but: ' + problem);
         $('evForm').hidden = true;
         loadEvents();
@@ -406,6 +411,75 @@
   }
   function setGameDays(days) {
     document.querySelectorAll('.ev-gday').forEach(function (inp, i) { inp.value = days[i] || ''; });
+  }
+
+  /* ---------- Event picture ---------- */
+  // One optional picture per event (events.image_path, private event-images bucket).
+  // Shrunk to 1600px JPEG before upload; replaced or removed when the event is saved.
+  var pic = { old: null, file: null, remove: false, url: null };
+
+  function setupEventPicture() {
+    $('evPicFile').addEventListener('change', function () {
+      var f = $('evPicFile').files[0]; $('evPicFile').value = '';
+      showErr($('evPicError'), '');
+      if (!f) return;
+      if (!/^image\//.test(f.type)) return showErr($('evPicError'), 'Please choose a picture (JPEG, PNG, WebP or GIF).');
+      if (f.size > 30 * 1024 * 1024) return showErr($('evPicError'), 'That picture is larger than 30 MB.');
+      pic.file = f; pic.remove = false;
+      showPicPreview(URL.createObjectURL(f));
+    });
+    $('evPicRemove').addEventListener('click', function () {
+      pic.file = null; pic.remove = !!pic.old;
+      showPicPreview(null);
+    });
+  }
+  function showPicPreview(src) {
+    if (pic.url && pic.url.indexOf('blob:') === 0 && pic.url !== src) URL.revokeObjectURL(pic.url);
+    pic.url = src;
+    $('evPicPreview').hidden = !src;
+    if (src) $('evPicPreview').src = src; else $('evPicPreview').removeAttribute('src');
+    $('evPicRemove').hidden = !src;
+    $('evPicPickLabel').innerHTML = src ? '&#128247; Change picture' : '&#128247; Choose a picture';
+  }
+  function resetEventPicture(ev) {
+    pic.old = ev && ev.image_path || null; pic.file = null; pic.remove = false;
+    showErr($('evPicError'), '');
+    showPicPreview(null);
+    if (pic.old) {
+      var want = pic.old;
+      sb.storage.from('event-images').createSignedUrl(want, 3600).then(function (r) {
+        if (pic.old === want && !pic.file && !pic.remove && r.data) showPicPreview(r.data.signedUrl);
+      });
+    }
+  }
+  // Returns a problem message, or null.
+  function saveEventPicture(eid) {
+    var old = pic.old;
+    if (pic.file) {
+      var f = pic.file;
+      return D.loadImage(URL.createObjectURL(f)).then(function (img) {
+        return f.type === 'image/gif' ? f : D.drawImage(img, 1600);
+      }).then(function (blob) {
+        var gif = blob.type === 'image/gif';
+        var path = eid + '/' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + (gif ? '.gif' : '.jpg');
+        return sb.storage.from('event-images').upload(path, blob, { contentType: gif ? 'image/gif' : 'image/jpeg' }).then(function (u) {
+          if (u.error) return 'the picture could not be uploaded (' + u.error.message + ').';
+          return sb.from('events').update({ image_path: path }).eq('id', eid).then(function (r) {
+            if (r.error) { sb.storage.from('event-images').remove([path]); return 'the picture could not be saved (' + r.error.message + ').'; }
+            if (old && old !== path) sb.storage.from('event-images').remove([old]);
+            return null;
+          });
+        });
+      }).catch(function (e) { return 'the picture could not be read (' + e.message + ').'; });
+    }
+    if (pic.remove && old) {
+      return sb.from('events').update({ image_path: null }).eq('id', eid).then(function (r) {
+        if (r.error) return 'the picture could not be removed (' + r.error.message + ').';
+        sb.storage.from('event-images').remove([old]);
+        return null;
+      });
+    }
+    return Promise.resolve(null);
   }
 
   /* ---------- Documents for review (event attachments) ---------- */

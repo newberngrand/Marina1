@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin | New Bern Grand Marina</title>
 <meta name="robots" content="noindex, nofollow">
-<link rel="stylesheet" href="style.css?v=202612190610">
-<script src="site-look.js?v=202612190610"></script>
+<link rel="stylesheet" href="style.css?v=202612210826">
+<script src="site-look.js?v=202612210826"></script>
 </head>
 <body data-member-portal>
 
@@ -459,6 +459,20 @@
             <label class="full">Full details (shown on the event page; web links become clickable)
               <textarea id="evDetails" rows="8" placeholder="Agenda, what to bring, how to attend, etc."></textarea>
             </label>
+            <fieldset class="full ballot-box" id="evPicBox">
+              <legend>Picture (optional)</legend>
+              <p class="note" style="margin:0 0 8px">Shown as a small picture next to the event in the member list, and at the top of the event page.</p>
+              <div class="ev-pic-row">
+                <img id="evPicPreview" class="ev-pic-preview" alt="" hidden>
+                <div class="excl-add">
+                  <label class="btn-sm attach-upload"><span id="evPicPickLabel">&#128247; Choose a picture</span>
+                    <input type="file" id="evPicFile" accept="image/*" hidden>
+                  </label>
+                  <button type="button" class="btn-sm btn-danger" id="evPicRemove" hidden>Remove picture</button>
+                </div>
+              </div>
+              <div class="member-login-error" id="evPicError" hidden></div>
+            </fieldset>
             <fieldset class="full ballot-box attach-box" id="evAttach">
               <legend>Documents for review</legend>
               <p class="note" style="margin:0 0 8px">Members can open these from the event page (e.g. the budget for a vote, or the notice itself). Upload files, or attach something already in Marina Documents.</p>
@@ -1028,9 +1042,9 @@
 </footer>
 
 <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
-<script src="member-login.js?v=202612190610"></script>
-<script src="member-data.js?v=202612190610"></script>
-<script src="video-utils.js?v=202612190610"></script>
-<script src="admin.js?v=202612190610"></script>
+<script src="member-login.js?v=202612210826"></script>
+<script src="member-data.js?v=202612210826"></script>
+<script src="video-utils.js?v=202612210826"></script>
+<script src="admin.js?v=202612210826"></script>
 </body>
 </html>

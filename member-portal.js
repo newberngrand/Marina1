@@ -288,12 +288,29 @@
       signupTag(ev, voted, isAdmin) +
       gameTag(ev) +
       (ev.summary ? '<p class="event-summary">' + D.esc(ev.summary) + '</p>' : '') +
-      '</div></li>';
+      '</div>' +
+      (ev.image_path ? '<a class="event-thumb" href="event.html?id=' + ev.id + '" aria-label="' + D.esc(ev.title) + '"><img alt="" data-path="' + D.esc(ev.image_path) + '"></a>' : '') +
+      '</li>';
+  }
+
+  // Event pictures are private: fetch short-lived links for every thumbnail in one go.
+  function loadThumbs(sb, root) {
+    var imgs = Array.prototype.slice.call(root.querySelectorAll('.event-thumb img[data-path]'));
+    if (!imgs.length) return;
+    var paths = imgs.map(function (i) { return i.getAttribute('data-path'); }).filter(function (p, i, a) { return a.indexOf(p) === i; });
+    sb.storage.from('event-images').createSignedUrls(paths, 3600).then(function (r) {
+      var url = {};
+      (r.data || []).forEach(function (x) { if (x.signedUrl) url[x.path] = x.signedUrl; });
+      imgs.forEach(function (i) {
+        var u = url[i.getAttribute('data-path')];
+        if (u) i.src = u; else i.parentNode.remove();
+      });
+    });
   }
 
   function loadEvents(sb, m) {
     Promise.all([
-      sb.from('events').select('id, title, summary, event_type, starts_at, ends_at, location, vote_opens_at, vote_closes_at, signup_enabled, signup_closes_at, game_kind, game_prize, show_on_calendar').eq('active', true),
+      sb.from('events').select('id, title, summary, event_type, starts_at, ends_at, location, vote_opens_at, vote_closes_at, signup_enabled, signup_closes_at, game_kind, game_prize, show_on_calendar, image_path').eq('active', true),
       m.is_admin ? Promise.resolve({ data: [] }) : sb.from('votes').select('event_id, slip'),
       m.is_admin ? Promise.resolve({ data: [] }) : sb.rpc('my_slips'),
       m.is_admin ? Promise.resolve({ data: [] }) : sb.from('vote_exclusions').select('event_id, slip'),
@@ -342,6 +359,7 @@
             past.map(function (e) { return eventItem(e, true, voted, isAdmin); }).join('') + '</ul></details>';
         }
         $('portalEvents').innerHTML = html;
+        loadThumbs(sb, $('portalEvents'));
       });
   }
 
