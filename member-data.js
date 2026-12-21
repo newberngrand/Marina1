@@ -218,7 +218,7 @@
     window.addEventListener('resize', function () { if (!document.body.contains(ov)) return; var was = z <= fit + 1e-3; fit = Math.min(stage.clientWidth / img.naturalWidth, stage.clientHeight / img.naturalHeight, 1); if (was) z = fit; apply(); });
   }
   // Help request topics (Request Help page; each can have its own email recipients on the Admin page).
-  var HELP_TOPICS = ['Dock or slip', 'Electrical / power', 'Water', 'Damage or repair', 'Security or safety', 'Billing or account', 'Website or login', 'Suggest a useful app', 'Other'];
+  var HELP_TOPICS = ['Dock or slip', 'Electrical / power', 'Water', 'Damage or repair', 'Security or safety', 'Billing or account', 'Website or login', 'Suggestion', 'Suggest a useful app', 'Other'];
 
   window.MemberData = {
     ballotChoices: ballotChoices, voteState: voteState, voteWindowText: voteWindowText,

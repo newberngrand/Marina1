@@ -6,14 +6,16 @@
   // Opened from an email's Help Desk button (go.html adds ?t=<personal token>): no login needed.
   // Read it now, before the login script tidies it out of the address bar.
   var linkToken = (function () { var t = new URLSearchParams(location.search).get('t') || ''; return /^[0-9a-f-]{36}$/i.test(t) ? t : ''; })();
-  // help.html?topic=app opens it as "Suggest a Useful App" (linked from the Useful Apps page).
-  var appSuggest = new URLSearchParams(location.search).get('topic') === 'app';
-  var APP_TOPIC = 'Suggest a useful app';
+  // help.html?topic=app opens it as "Suggest a Useful App" (linked from the Useful Apps page);
+  // help.html?topic=suggest opens it as the Suggestion Box (the Member Portal's button).
+  var mode = new URLSearchParams(location.search).get('topic');
+  var appSuggest = mode === 'app', suggestBox = mode === 'suggest', suggesting = appSuggest || suggestBox;
+  var APP_TOPIC = 'Suggest a useful app', BOX_TOPIC = 'Suggestion';
   function $(id) { return document.getElementById(id); }
   var STATUS = { new: 'Sent', open: 'Being handled', done: 'Done' };
 
   document.addEventListener('DOMContentLoaded', function () {
-    var pick = appSuggest ? APP_TOPIC : 'Other';
+    var pick = appSuggest ? APP_TOPIC : suggestBox ? BOX_TOPIC : 'Other';
     $('hfTopic').innerHTML = D.HELP_TOPICS.map(function (t) { return '<option' + (t === pick ? ' selected' : '') + '>' + D.esc(t) + '</option>'; }).join('');
     if (appSuggest) {
       document.title = 'Suggest a Useful App | New Bern Grand Marina';
@@ -23,14 +25,27 @@
       var alert = document.querySelector('#helpBody .board-alert'); if (alert) alert.hidden = true;
       $('hfMessage').placeholder = 'The app\u2019s name, a link to it (or where to find it), and what it\u2019s good for.';
     }
+    if (suggestBox) {
+      document.title = 'Suggestion Box | New Bern Grand Marina';
+      var h = document.querySelector('.page-hero');
+      h.querySelector('h1').textContent = 'Suggestion Box';
+      h.querySelector('h1').nextElementSibling.textContent = 'Have an idea to make the marina better? We\u2019d love to hear it. Every suggestion is read by the marina office.';
+      var al = document.querySelector('#helpBody .board-alert'); if (al) al.hidden = true;
+      $('hfTopic').closest('label').hidden = true;
+      var msgLabel = $('hfMessage').closest('label'); msgLabel.firstChild.textContent = 'Your suggestion';
+      $('hfMessage').placeholder = 'Your idea: something to add, fix or do differently at the marina.';
+      $('hfSend').textContent = 'Send Suggestion';
+      document.querySelector('#helpMineCard h3').textContent = 'Your recent suggestions';
+      var reach = document.querySelector('.help-reach legend'); if (reach) reach.textContent = 'Want us to follow up?';
+    }
     MemberAuth.getClient().then(function (client) {
       sb = client;
       return sb.auth.getSession();
     }).then(function (r) {
       if (!r.data.session && linkToken) return openFromLink();
       if (!r.data.session) {
-        $('helpStatus').innerHTML = '<p style="margin:0">Please log in with your slip (or your cruiser login) to ' + (appSuggest ? 'send a suggestion' : 'request help') + '. ' +
-          (appSuggest ? '</p>' : 'Or call the marina office at <a href="tel:+12526380318">(252) 638-0318</a>.</p>') +
+        $('helpStatus').innerHTML = '<p style="margin:0">Please log in with your slip (or your cruiser login) to ' + (suggesting ? 'send a suggestion' : 'request help') + '. ' +
+          (suggesting ? '</p>' : 'Or call the marina office at <a href="tel:+12526380318">(252) 638-0318</a>.</p>') +
           '<div class="portal-actions"><button type="button" class="btn btn-gold" id="hpLogin">Marina Login</button></div>';
         $('hpLogin').addEventListener('click', function () { MemberAuth.openLogin('login'); });
         return;
@@ -53,7 +68,7 @@
         quietFocus(x.name ? $('hfMessage') : $('hfName'));
       });
     }).catch(function () {
-      $('helpStatus').innerHTML = '<p style="margin:0">Something went wrong loading this page. ' + (appSuggest ? 'Please try again later.' : 'Please call the marina office at (252) 638-0318.') + '</p>';
+      $('helpStatus').innerHTML = '<p style="margin:0">Something went wrong loading this page. ' + (suggesting ? 'Please try again later.' : 'Please call the marina office at (252) 638-0318.') + '</p>';
     });
 
     $('helpForm').addEventListener('submit', function (e) {
@@ -64,7 +79,7 @@
       var text = $('hfText').checked, call = $('hfCall').checked;
       function fail(m, el) { err.textContent = m; err.hidden = false; if (el) el.focus(); }
       if (!name) return fail('Please enter your name.', $('hfName'));
-      if (!msg) return fail('Please tell us what you need help with.', $('hfMessage'));
+      if (!msg) return fail(suggesting ? 'Please write your suggestion.' : 'Please tell us what you need help with.', $('hfMessage'));
       if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail('That email address doesn’t look right.', $('hfEmail'));
       if ((text || call) && phone.replace(/\D/g, '').length < 10) return fail('Please enter your phone number (with area code) so we can text or call you.', $('hfPhone'));
       if (!email && !phone) return fail('Please give an email address or a phone number so we can reach you.', $('hfEmail'));
@@ -72,13 +87,15 @@
       var args = { p_name: name, p_email: email, p_phone: phone, p_text: text, p_call: call, p_topic: $('hfTopic').value, p_message: msg };
       if (!uid) args.p_token = linkToken;
       sb.rpc(uid ? 'help_request_submit' : 'help_request_submit_link', args).then(function (r) {
-        btn.disabled = false; btn.textContent = 'Send Request';
+        btn.disabled = false; btn.textContent = suggestBox ? 'Send Suggestion' : 'Send Request';
         if (r.error) return fail(r.error.message);
         var how = [text ? 'text' : '', call ? 'call' : '', email ? 'email' : ''].filter(Boolean);
-        $('hfDone').innerHTML = '<strong>Thank you, your request was sent to the marina office.</strong> ' +
-          'We’ll get back to you' + (how.length ? ' by ' + how.join(' or ') : '') + ' as soon as we can.';
+        $('hfDone').innerHTML = suggesting
+          ? '<strong>Thank you, your suggestion was sent to the marina office.</strong> We read every one.'
+          : '<strong>Thank you, your request was sent to the marina office.</strong> ' +
+            'We’ll get back to you' + (how.length ? ' by ' + how.join(' or ') : '') + ' as soon as we can.';
         $('hfDone').hidden = false;
-        $('hfMessage').value = ''; $('hfTopic').value = 'Other';
+        $('hfMessage').value = ''; $('hfTopic').value = pick;
         $('hfDone').scrollIntoView({ behavior: 'smooth', block: 'center' });
         if (!shared && uid) loadMine();
       });
@@ -112,8 +129,9 @@
   }
 
   function loadMine() {
-    sb.from('help_requests').select('created_at, topic, message, status, updated_at').eq('user_id', uid)   // admins can read all; show only this login's
-      .order('created_at', { ascending: false }).limit(5).then(function (r) {
+    var q = sb.from('help_requests').select('created_at, topic, message, status, updated_at').eq('user_id', uid);   // admins can read all; show only this login's
+    if (suggestBox) q = q.eq('topic', BOX_TOPIC);
+    q.order('created_at', { ascending: false }).limit(5).then(function (r) {
         var rows = r.data || [];
         $('helpMineCard').hidden = !rows.length;
         $('helpMine').innerHTML = rows.map(function (x) {
