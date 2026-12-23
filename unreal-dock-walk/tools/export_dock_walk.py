@@ -46,9 +46,6 @@ HOOKS = [
     ("  scene.add(merged(woodParts, woodMat), merged(partsVC, vcMat)", "  __X.parts = { vc: Array.from(partsVC), paved: pavedParts, road: roadParts, flatRoof: flatRoofParts, shingle: shingleParts, walls: wallParts };\n  scene.add(merged(woodParts, woodMat), merged(partsVC, vcMat)"),
     ("  scene.add(merged(parts, vc));", "  __X.track = parts.slice(); scene.add(merged(parts, vc));"),
     ("  tieM.receiveShadow = true;", "  tieM.name = 'railroad_tie'; tieM.receiveShadow = true;"),
-    # on the website the gangway decks and handrails tilt the wrong way (low at the shore, high at the dock); it does not
-    # affect walking there, but in Unreal you walk on the real shape, so the export turns them the right way round
-    ("    bx.rotateX(-slope);", "    bx.rotateX(slope);"), ("ct.rotateX(-slope);", "ct.rotateX(slope);"), ("rl.rotateX(-slope);", "rl.rotateX(slope);"),
     # drawings redrawn larger, so windows and railings stay crisp up close
     ("canvasTex(T * 2, T * 2, function (x) { // drawn at double resolution\n    x.scale(2, 2);", "canvasTex(T * 8, T * 8, function (x) {\n    x.scale(8, 8);"),
     ("canvasTex(512, 256, function (x, w, h) {", "canvasTex(2048, 1024, function (x, w, h) { x.scale(4, 4); w /= 4; h /= 4;"),

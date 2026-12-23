@@ -100,7 +100,8 @@ private:
 	float Shown = 0.f;
 };
 
-/** With -MarinaShots=<folder> on the command line, photographs every camera tagged "Shot", then quits. */
+/** With -MarinaShots=<folder> on the command line, photographs every camera tagged "Shot", then quits.
+ *  With -MarinaFilm=<route file> -MarinaFilmOut=<folder>, flies that route and saves every second tick as a frame. */
 UCLASS()
 class NEWBERNMARINA_API AMarinaGameMode : public AGameModeBase
 {
@@ -117,4 +118,12 @@ private:
 	double FpsFrom = 0.0;   // real clock and frame count over the last two seconds before each picture
 	uint64 FpsFrame = 0;
 	bool bTaken = false;
+
+	struct FFilmPoint { FString Shot; FVector At; FRotator Look; float Fov; };
+	bool LoadFilm(const FString& File);
+	void FilmTick(APlayerController* PC);
+	TArray<FFilmPoint> Film;
+	FString FilmDir;
+	UPROPERTY() TObjectPtr<class ACameraActor> FilmCamera;
+	int32 FilmAt = 0, FilmWait = 0, FilmFrame = 0, FilmEvery = 2;
 };

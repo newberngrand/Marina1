@@ -1,5 +1,7 @@
 #include "Marina.h"
+#include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -13,6 +15,7 @@
 #include "InputCoreTypes.h"
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "HAL/PlatformMisc.h"
@@ -214,7 +217,7 @@ void AMarinaHUD::DrawHUD()
 {
 	Super::DrawHUD();
 	if (!Canvas || !GEngine || !PlayerOwner || FParse::Param(FCommandLine::Get(), TEXT("NoMarinaText"))) return;
-	FString Dir; if (FParse::Value(FCommandLine::Get(), TEXT("MarinaShots="), Dir)) return;
+	FString Dir; if (FParse::Value(FCommandLine::Get(), TEXT("MarinaShots="), Dir) || FParse::Value(FCommandLine::Get(), TEXT("MarinaFilm="), Dir)) return;
 	Shown += GetWorld()->GetDeltaSeconds();
 	const APawn* P = PlayerOwner->GetPawn(); if (!P) return;
 	if (!Info.IsValid()) for (TActorIterator<AMarinaInfo> It(GetWorld()); It; ++It) { Info = *It; break; }
@@ -243,6 +246,8 @@ AMarinaGameMode::AMarinaGameMode()
 void AMarinaGameMode::BeginPlay()
 {
 	Super::BeginPlay();
+	FString Route;
+	if (FParse::Value(FCommandLine::Get(), TEXT("MarinaFilm="), Route)) { if (!LoadFilm(Route)) FPlatformMisc::RequestExit(false); return; }
 	if (!FParse::Value(FCommandLine::Get(), TEXT("MarinaShots="), ShotDir)) return;
 	for (TActorIterator<AActor> It(GetWorld()); It; ++It) if (It->ActorHasTag(TEXT("Shot"))) Shots.Add(*It);
 	Shots.Sort([](const TWeakObjectPtr<AActor>& A, const TWeakObjectPtr<AActor>& B) { return A->Tags.Last().LexicalLess(B->Tags.Last()); });
@@ -253,6 +258,7 @@ void AMarinaGameMode::BeginPlay()
 void AMarinaGameMode::Tick(float Dt)
 {
 	Super::Tick(Dt);
+	if (Film.Num()) { if (APlayerController* P = GetWorld()->GetFirstPlayerController()) FilmTick(P); return; }
 	if (ShotIndex < 0) return;
 	APlayerController* PC = GetWorld()->GetFirstPlayerController();
 	if (!PC) return;
@@ -271,4 +277,46 @@ void AMarinaGameMode::Tick(float Dt)
 		bTaken = true;
 	}
 	if (ShotTime > Settle + 1.f) { ++ShotIndex; ShotTime = 0.f; bTaken = false; }
+}
+
+// ---------------------------------------------------------------- the film camera
+bool AMarinaGameMode::LoadFilm(const FString& File)
+{
+	TArray<FString> Lines;
+	if (!FFileHelper::LoadFileToStringArray(Lines, *File)) { UE_LOG(LogMarina, Error, TEXT("FILM cannot read %s"), *File); return false; }
+	for (const FString& Line : Lines)
+	{
+		TArray<FString> V; Line.ParseIntoArrayWS(V);
+		if (V.Num() == 7) Film.Add({ V[0], FVector(FCString::Atod(*V[1]), FCString::Atod(*V[2]), FCString::Atod(*V[3])), FRotator(FCString::Atod(*V[4]), FCString::Atod(*V[5]), 0), FCString::Atof(*V[6]) });
+	}
+	FParse::Value(FCommandLine::Get(), TEXT("MarinaFilmOut="), FilmDir);
+	FParse::Value(FCommandLine::Get(), TEXT("MarinaFilmEvery="), FilmEvery);
+	FilmEvery = FMath::Max(1, FilmEvery);
+	FilmCamera = GetWorld()->SpawnActor<ACameraActor>();
+	if (!FilmCamera || !Film.Num()) return false;
+	FilmCamera->GetCameraComponent()->SetMobility(EComponentMobility::Movable);
+	FilmCamera->GetCameraComponent()->SetConstraintAspectRatio(false);
+	FilmWait = 600; // let light, reflections and textures settle first
+	UE_LOG(LogMarina, Display, TEXT("FILM %d ticks"), Film.Num());
+	return true;
+}
+
+void AMarinaGameMode::FilmTick(APlayerController* PC)
+{
+	if (FilmAt >= Film.Num()) { if (++FilmWait > 120) { UE_LOG(LogMarina, Display, TEXT("FILM done")); FPlatformMisc::RequestExit(false); Film.Empty(); } return; }
+	const FFilmPoint& P = Film[FilmAt];
+	if (PC->GetViewTarget() != FilmCamera) PC->SetViewTarget(FilmCamera);
+	FilmCamera->SetActorLocationAndRotation(P.At, P.Look);
+	FilmCamera->GetCameraComponent()->SetFieldOfView(P.Fov);
+	if (FilmWait > 0) { --FilmWait; return; }
+	if (FilmFrame % FilmEvery == 0)
+		FScreenshotRequest::RequestScreenshot(FPaths::Combine(FilmDir, FString::Printf(TEXT("%s_%05d.png"), *P.Shot, FilmFrame / FilmEvery)), false, false);
+	++FilmAt; ++FilmFrame;
+	if (FilmAt < Film.Num() && Film[FilmAt].Shot != P.Shot)
+	{
+		UE_LOG(LogMarina, Display, TEXT("FILM %s: %d pictures"), *P.Shot, (FilmFrame + FilmEvery - 1) / FilmEvery);
+		FilmFrame = 0; FilmWait = 180;
+		if (PC->PlayerCameraManager) PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+	}
+	if (FilmAt >= Film.Num()) FilmWait = 0;
 }

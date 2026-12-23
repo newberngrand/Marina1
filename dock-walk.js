@@ -971,15 +971,15 @@ function build(svgText) {
     walk.push(gp); pedWalk.push(gp);
     // aluminum gangway (as in the photos): a ridged gray deck, posts and two rails each side
     var len = (y1 - ys) * S, slope = Math.atan2(LAND_H - DOCK_H, len), bx = new THREE.BoxGeometry(gw * S, 0.4, Math.hypot(len, LAND_H - DOCK_H));
-    bx.rotateX(-slope); bx.translate(wx(top[0]), (LAND_H + DOCK_H) / 2 - 0.2, wz((y1 + ys) / 2));
+    bx.rotateX(slope); bx.translate(wx(top[0]), (LAND_H + DOCK_H) / 2 - 0.2, wz((y1 + ys) / 2));
     partsVC.push(paint(bx, '#a7adb2'));
     var alu = '#c6cbcf', hAt = function (y) { return LAND_H + (DOCK_H - LAND_H) * (y - ys) / (y1 - ys); };
     for (var cl = ys + 1.5; cl < y1 - 0.5; cl += 1.6) { // anti-slip cleats across the deck
-      var ct = new THREE.BoxGeometry(gw * S * 0.96, 0.08, 0.12); ct.rotateX(-slope); ct.translate(wx(top[0]), hAt(cl) + 0.02, wz(cl)); partsVC.push(paint(ct, '#8d9398'));
+      var ct = new THREE.BoxGeometry(gw * S * 0.96, 0.08, 0.12); ct.rotateX(slope); ct.translate(wx(top[0]), hAt(cl) + 0.02, wz(cl)); partsVC.push(paint(ct, '#8d9398'));
     }
     [-1, 1].forEach(function (sd) {
       [3.3, 1.7].forEach(function (rh) {
-        var rl = new THREE.BoxGeometry(0.16, 0.16, Math.hypot(len, LAND_H - DOCK_H)); rl.rotateX(-slope);
+        var rl = new THREE.BoxGeometry(0.16, 0.16, Math.hypot(len, LAND_H - DOCK_H)); rl.rotateX(slope);
         rl.translate(wx(top[0] + sd * (gw / 2 - 0.3)), (LAND_H + DOCK_H) / 2 + rh, wz((y1 + ys) / 2)); partsVC.push(paint(rl, alu));
       });
       for (var st = ys; st <= y1 + 0.01; st += (y1 - ys) / Math.max(2, Math.round((y1 - ys) * S / 4))) {
