@@ -3,17 +3,18 @@ Builds the Unreal version of the dock walk, start to finish.
 
   powershell -ExecutionPolicy Bypass -File build_marina.ps1                 everything
   powershell -ExecutionPolicy Bypass -File build_marina.ps1 -Time dusk      a different time of day: golden, afternoon or dusk
-  powershell -ExecutionPolicy Bypass -File build_marina.ps1 -Only shots     just one step: export, game, trees, level, shots or walktest
+  powershell -ExecutionPolicy Bypass -File build_marina.ps1 -Only shots     just one step: export, game, trees, level, shots, walktest, film or video
   powershell -ExecutionPolicy Bypass -File build_marina.ps1 -Only level -Reuse   rebuild the level quickly, importing only what changed
 
 The Unreal project goes in  <your user folder>\NewBernMarinaUE  (outside OneDrive, because it is large).
 #>
 param(
-  [ValidateSet('all','export','game','trees','level','shots','walktest')][string]$Only = 'all',
+  [ValidateSet('all','export','game','trees','level','shots','walktest','film','video')][string]$Only = 'all',
   [ValidateSet('golden','afternoon','dusk')][string]$Time = 'golden',
   [string]$Project = (Join-Path $env:USERPROFILE 'NewBernMarinaUE'),
   [string]$Engine = '',
-  [switch]$Reuse
+  [switch]$Reuse,
+  [switch]$Draft
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -58,4 +59,17 @@ if ($do -contains 'shots') { Say 'Taking pictures'
 if ($do -contains 'walktest') { Say 'Walking C Dock by itself to test the floor (no picture, faster than real time)'
   $p = Start-Process "$bin\UnrealEditor.exe" @("`"$up`"", '-game', '-nullrhi', '-benchmark', '-fps=30', '-unattended', '-nosound', '-MarinaWalkTest', "-abslog=`"$Project\Saved\Logs\walktest.log`"") -PassThru -Wait
   Get-Content "$Project\Saved\Logs\walktest.log" | Select-String 'WALKTEST' | ForEach-Object { ($_.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '') } | Write-Host }
+if ($do -contains 'film') { Say "Filming the fly-through ($Time)"
+  $route = "$Project\Import\film"; $out = "$Project\Film\$Time" + $(if ($Draft) { '_draft' } else { '' })
+  python "$here\tools\film_route.py" "$Project\Import\layout.json" $route; if ($LASTEXITCODE) { throw 'Planning the camera path failed.' }
+  if (-not (Test-Path "$route\$Time.txt")) { throw "tools\film_route.py has no shots for '$Time'." }
+  New-Item -ItemType Directory -Force $out | Out-Null; Remove-Item "$out\*.png"
+  $size = if ($Draft) { '-ResX=960', '-ResY=540', '-MarinaFilmEvery=60' } else { '-ResX=2560', '-ResY=1440', '-MarinaFilmEvery=2' }
+  $look = 'r.ScreenPercentage 100,r.MotionBlurQuality 4,r.Streaming.FullyLoadUsedTextures 1,r.VSync 0'
+  $p = Start-Process "$bin\UnrealEditor.exe" (@("`"$up`"", '-game', '-RenderOffscreen', '-windowed', '-ForceRes', '-benchmark', '-fps=60', '-unattended', '-nosound', "-ExecCmds=`"$look`"",
+    "-MarinaFilm=`"$($route -replace '\\','/')/$Time.txt`"", "-MarinaFilmOut=`"$($out -replace '\\','/')`"", "-abslog=`"$Project\Saved\Logs\film.log`"") + $size) -PassThru -Wait
+  Get-Content "$Project\Saved\Logs\film.log" | Select-String 'FILM|Fatal error' | ForEach-Object { ($_.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '') } | Write-Host
+  Write-Host "$((Get-ChildItem "$out\*.png").Count) frames are in $out" }
+if ($do -contains 'video') { Say 'Making the video from the frames'
+  python "$here\tools\film_video.py" "$Project\Film"; if ($LASTEXITCODE) { throw 'Making the video failed. Is ffmpeg installed?' } }
 Say 'Done'

@@ -86,8 +86,19 @@ All of this is already on this computer. For another one:
 
 ## Making something to share
 
-- **A video**: *Window > Cinematics > Sequencer*, add a camera, move it along the dock, then press the clapperboard.
-  Unreal can render it at much higher quality than it plays live. This is the easiest thing to put on the website.
+- **The fly-through video**: these four commands film it again after the marina changes. Close Unreal first.
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File build_marina.ps1 -Only film
+  powershell -ExecutionPolicy Bypass -File build_marina.ps1 -Only level -Time dusk -Reuse
+  powershell -ExecutionPolicy Bypass -File build_marina.ps1 -Only film -Time dusk
+  powershell -ExecutionPolicy Bypass -File build_marina.ps1 -Only video
+  ```
+
+  Then run `-Only level -Reuse` to go back to the normal late sun. The videos land in `NewBernMarinaUE\Film`:
+  `marina-flythrough.mp4` is the best quality, and `marina-flythrough-web.mp4` is the small one for a web page. The
+  camera path is in `tools\film_route.py`; add `-Draft` to `-Only film` for a quick look at a new path. The joining step
+  needs the free program *ffmpeg*, which is already on this computer. It has no sound.
 - **Pictures**: `-Only shots` photographs nine viewpoints into `NewBernMarinaUE\Pictures`. Move the cameras under
   *Marina > Cameras* to choose your own.
 - **A program people can download**: *Platforms > Windows > Package Project*. It will be several gigabytes and needs a
@@ -101,6 +112,7 @@ Please don't add the Unreal project, videos or models to the website folder. Eve
 |---|---|
 | `build_marina.ps1` | Does everything, in order |
 | `tools\export_dock_walk.py`, `tools\capture.js` | Copy the marina out of the website's dock walk |
+| `tools\film_route.py`, `tools\film_video.py` | Plan the video's camera path, and join the frames into a video |
 | `tools\check_export.py` | Loads every exported file and checks sizes and shapes |
 | `unreal\grow_trees.py` | Grows a realistic tree using Unreal's own plant tool |
 | `unreal\setup_marina.py` | Builds the level: materials, water, sky, lights, boats, cameras |
