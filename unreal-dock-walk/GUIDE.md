@@ -1,0 +1,111 @@
+# Walk the Docks in Unreal Engine
+
+This folder turns the website's "Walk the Docks in 3D" into an Unreal Engine project. It only *reads* the website
+files. The dock walk on the website is not changed in any way.
+
+The Unreal project itself is large, so it lives outside the website and outside OneDrive, in a folder called
+**NewBernMarinaUE** inside your Windows user folder.
+
+## Walk around in it
+
+1. Open File Explorer and go to `C:\Users\<your name>\NewBernMarinaUE`.
+2. Double-click **NewBernMarina** (the one with the Unreal icon). The first time can take several minutes while it
+   prepares the graphics. After that it is quicker.
+3. When the marina appears, press the green **Play** triangle at the top.
+4. Click once in the picture, then:
+
+| Key | What it does |
+|---|---|
+| W A S D or arrows | Walk |
+| Mouse | Look around |
+| Shift | Jog |
+| F | Fly, and F again to land. Space goes up, C goes down |
+| ` (the key above Tab), then type `Slip B23` and Enter | Jump to a slip |
+| Esc | Stop |
+
+A game controller works too. You can't fall off the docks.
+
+## Build it again after the website's dock walk changes
+
+Close Unreal first. Then open the Start menu, type **PowerShell**, open it, and paste these two lines one at a time:
+
+```powershell
+cd "$env:USERPROFILE\OneDrive\Documents\Marina1\unreal-dock-walk"
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build_marina.ps1 -Reuse
+```
+
+It copies the marina out of the website code, checks it, compiles the game, grows the trees, builds the level and takes
+pictures. **It rebuilds the level from scratch**, so anything you moved by hand in the "Marina" level is replaced. To keep
+hand-made changes, use *File > Save Current Level As...* and work in that copy.
+
+### A different time of day
+
+Add `-Time` with `golden` (late sun, the normal one), `afternoon` (the light on the website) or `dusk` (dock lights on):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build_marina.ps1 -Only level -Time dusk -Reuse
+```
+
+## What you need installed
+
+All of this is already on this computer. For another one:
+
+- **Unreal Engine 5.9**: free. Install the *Epic Games Launcher* from unrealengine.com, sign in, choose *Unreal Engine >
+  Library*, press **+**, choose 5.9 and press Install.
+- **Visual Studio Community**: free, from visualstudio.microsoft.com. Tick *Desktop development with C++* and
+  *Game development with C++*.
+- **Python**: free, from python.org. Tick *Add to PATH*.
+- A strong graphics card (this was built on an RTX 5080 laptop). The marina project takes about 3 GB. Unreal itself is
+  much larger, and the launcher shows how much space it needs before installing.
+
+## Making it look even better, in the order that matters most
+
+1. **Boats.** This is the biggest improvement left. The boats are simple shapes made for a web page. In Unreal, open
+   *Window > Fab*, sign in, and search for "sailboat", "motor yacht" and "center console". Check the price and license,
+   then *Add to Project*. To put one in the marina:
+   - In the Content Browser, right-click the new boat and choose *Copy Reference*.
+   - Open `unreal\setup_marina.py` in Notepad and find `SWAP` near the top. The examples there show the pattern. Paste
+     the reference and remove the `#` from that line.
+   - Close Unreal and run `powershell -ExecutionPolicy Bypass -File build_marina.ps1 -Only level -Reuse`. Every boat of that kind is replaced and sized to fit its slip. If it
+     points sideways, change `turn` to 90, 180 or 270.
+   - The boat kinds are listed in the Outliner under *Marina > Boats*. Start with the `motor_36ft` and `sail` ones, since
+     there are more of those.
+2. **Water.** Open *Content > Marina > Materials > M_River*. `Chop` is how rough it is, `Scatter` and `Absorb` set the
+   water color, and the `Drift` numbers set how fast ripples move.
+3. **Wood and concrete.** Every deck board is a separate piece showing its own part of a photographed plank. In
+   *M_DeckBoards*, `Tint` makes the wood lighter or darker and `Damp` makes it look wet. Free high-detail scans of wood
+   and concrete are on Fab under *Megascans*.
+4. **Downtown New Bern.** The buildings are the right size and in the right place, with drawn windows on photographed
+   brick. For a real likeness, the ones to model properly are the DoubleTree hotel, the condos and the steeples, because
+   you see those from the docks. A cheaper trick is to place large photos of the real skyline behind the front row.
+5. **People.** The strolling people from the website are not in this version. Fab has walking-people packs.
+6. **Light.** Click *Sun* in the Outliner and rotate it. The sky, water and shadows all follow.
+
+## Making something to share
+
+- **A video**: *Window > Cinematics > Sequencer*, add a camera, move it along the dock, then press the clapperboard.
+  Unreal can render it at much higher quality than it plays live. This is the easiest thing to put on the website.
+- **Pictures**: `-Only shots` photographs nine viewpoints into `NewBernMarinaUE\Pictures`. Move the cameras under
+  *Marina > Cameras* to choose your own.
+- **A program people can download**: *Platforms > Windows > Package Project*. It will be several gigabytes and needs a
+  gaming-class PC, so it suits a kiosk or the office better than website visitors.
+
+Please don't add the Unreal project, videos or models to the website folder. Everything in that folder is public.
+
+## What's in this folder
+
+| File | What it is |
+|---|---|
+| `build_marina.ps1` | Does everything, in order |
+| `tools\export_dock_walk.py`, `tools\capture.js` | Copy the marina out of the website's dock walk |
+| `tools\check_export.py` | Loads every exported file and checks sizes and shapes |
+| `unreal\grow_trees.py` | Grows a realistic tree using Unreal's own plant tool |
+| `unreal\setup_marina.py` | Builds the level: materials, water, sky, lights, boats, cameras |
+| `project\` | The small walking game: visitor, freight train, on-screen text |
+
+If the website's dock walk code changes a lot, the export may stop and say which line it can't find. That is on
+purpose, so it never exports something wrong without telling you. Ask Claude to update `HOOKS` in
+`export_dock_walk.py`.

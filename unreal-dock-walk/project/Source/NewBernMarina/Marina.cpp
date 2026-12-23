@@ -1,0 +1,274 @@
+#include "Marina.h"
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/Canvas.h"
+#include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
+#include "Misc/App.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "HAL/PlatformMisc.h"
+#include "UnrealClient.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogMarina, Log, All);
+
+// ---------------------------------------------------------------- the visitor
+AMarinaCharacter::AMarinaCharacter()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	GetCapsuleComponent()->InitCapsuleSize(28.f, 88.f);
+	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
+	Camera->SetupAttachment(GetCapsuleComponent());
+	Camera->SetRelativeLocation(FVector(0, 0, 76.f)); // eyes 5.4 ft up
+	Camera->bUsePawnControlRotation = true;
+	Camera->SetFieldOfView(85.f);
+	UCharacterMovementComponent* M = GetCharacterMovement();
+	M->MaxWalkSpeed = WalkSpeed;
+	M->MaxStepHeight = 32.f;
+	M->SetWalkableFloorAngle(50.f);
+	M->bCanWalkOffLedges = false;              // nobody falls in the river
+	M->PerchRadiusThreshold = 10.f;
+	M->BrakingDecelerationWalking = 1200.f;
+	M->BrakingDecelerationFlying = 3000.f;
+	bSelfTest = FParse::Param(FCommandLine::Get(), TEXT("MarinaWalkTest"));
+}
+
+void AMarinaCharacter::SetFlying(bool bOn)
+{
+	bFlying = bOn;
+	UCharacterMovementComponent* M = GetCharacterMovement();
+	if (bOn) { M->SetMovementMode(MOVE_Flying); AddActorWorldOffset(FVector(0, 0, 60.f)); }
+	else M->SetMovementMode(MOVE_Falling);
+}
+
+void AMarinaCharacter::Tick(float Dt)
+{
+	Super::Tick(Dt);
+	if (bSelfTest) { SelfTest(Dt); return; }
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	if (!PC) return;
+
+	float DX = 0, DY = 0;
+	PC->GetInputMouseDelta(DX, DY);
+	const float Stick = 110.f * Dt;
+	auto Dead = [](float V) { return FMath::Abs(V) < 0.18f ? 0.f : V; };
+	AddControllerYawInput(DX * 0.9f + Dead(PC->GetInputAnalogKeyState(EKeys::Gamepad_RightX)) * Stick / 2.5f);
+	AddControllerPitchInput(-DY * 0.9f - Dead(PC->GetInputAnalogKeyState(EKeys::Gamepad_RightY)) * Stick / 2.5f);
+
+	auto Down = [PC](const FKey& A, const FKey& B) { return PC->IsInputKeyDown(A) || PC->IsInputKeyDown(B) ? 1.f : 0.f; };
+	const float F = FMath::Clamp(Down(EKeys::W, EKeys::Up) - Down(EKeys::S, EKeys::Down) + Dead(PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY)), -1.f, 1.f);
+	const float R = FMath::Clamp(Down(EKeys::D, EKeys::Right) - Down(EKeys::A, EKeys::Left) + Dead(PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX)), -1.f, 1.f);
+	const bool bFast = PC->IsInputKeyDown(EKeys::LeftShift) || PC->IsInputKeyDown(EKeys::Gamepad_LeftShoulder);
+
+	if (PC->WasInputKeyJustPressed(EKeys::F) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top)) SetFlying(!bFlying);
+	if (PC->WasInputKeyJustPressed(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
+
+	UCharacterMovementComponent* M = GetCharacterMovement();
+	const FRotator Look = GetControlRotation();
+	if (bFlying)
+	{
+		M->MaxFlySpeed = bFast ? FlySpeed * 4.f : FlySpeed;
+		AddMovementInput(Look.Vector(), F);
+		AddMovementInput(FRotationMatrix(Look).GetScaledAxis(EAxis::Y), R);
+		AddMovementInput(FVector::UpVector, Down(EKeys::SpaceBar, EKeys::E) - Down(EKeys::C, EKeys::Q));
+	}
+	else
+	{
+		M->MaxWalkSpeed = bFast ? JogSpeed : WalkSpeed;
+		const FRotator Yaw(0, Look.Yaw, 0);
+		AddMovementInput(Yaw.Vector(), F);
+		AddMovementInput(FRotationMatrix(Yaw).GetScaledAxis(EAxis::Y), R);
+	}
+	// if a landing misses the docks, go back into the air instead of under the river
+	if (GetActorLocation().Z < -60.f) { SetActorLocation(GetActorLocation() + FVector(0, 0, 500.f)); SetFlying(true); }
+}
+
+void AMarinaCharacter::SelfTest(float Dt)
+{
+	// straight ahead from the start: riverwalk, down the gangway, through the gate and along the dock to its end
+	TestTime += Dt;
+	if (TestTime < 2.f) { TestStart = GetActorLocation(); return; }
+	AddMovementInput(GetActorForwardVector(), 1.f);
+	GetCharacterMovement()->MaxWalkSpeed = JogSpeed;
+	if (TestTime - LastLog >= 1.f)
+	{
+		LastLog = TestTime;
+		const FVector P = GetActorLocation();
+		UE_LOG(LogMarina, Display, TEXT("WALKTEST t=%.0f moved=%.0f feet_z=%.1f onfloor=%d"), TestTime, FVector::Dist2D(P, TestStart), P.Z - 88.f, GetCharacterMovement()->IsMovingOnGround() ? 1 : 0);
+	}
+	if (TestTime > 50.f) { UE_LOG(LogMarina, Display, TEXT("WALKTEST done")); FPlatformMisc::RequestExit(false); }
+}
+
+void AMarinaCharacter::Slip(const FString& Key)
+{
+	for (TActorIterator<AMarinaInfo> It(GetWorld()); It; ++It)
+		for (int32 i = 0; i < It->SlipKeys.Num() && i < It->SlipSpots.Num(); ++i)
+			if (It->SlipKeys[i].Equals(Key, ESearchCase::IgnoreCase))
+			{
+				SetActorLocation(It->SlipSpots[i] + FVector(0, 0, 95.f), false, nullptr, ETeleportType::TeleportPhysics);
+				bFlying = false; GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+				return;
+			}
+}
+
+// ---------------------------------------------------------------- slip names
+AMarinaInfo::AMarinaInfo() { SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root"))); }
+
+int32 AMarinaInfo::Nearest(const FVector& P, float MaxDist) const
+{
+	int32 Best = INDEX_NONE; double BD = FMath::Square((double)MaxDist);
+	for (int32 i = 0; i < SlipSpots.Num() && i < SlipKeys.Num(); ++i)
+	{
+		const double D = FVector::DistSquared2D(P, SlipSpots[i]);
+		if (D < BD) { BD = D; Best = i; }
+	}
+	return Best;
+}
+
+// ---------------------------------------------------------------- many copies of one thing
+AMarinaCopies::AMarinaCopies()
+{
+	Copies = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Copies"));
+	SetRootComponent(Copies);
+	Copies->SetMobility(EComponentMobility::Static);
+}
+
+void AMarinaCopies::Fill(UStaticMesh* Mesh, const TArray<FTransform>& Transforms, const TArray<FLinearColor>& Colors)
+{
+	Modify(); Copies->Modify();
+	Copies->ClearInstances();
+	Copies->SetStaticMesh(Mesh);
+	const bool bColors = Colors.Num() == Transforms.Num() && Colors.Num() > 0;
+	Copies->SetNumCustomDataFloats(bColors ? 3 : 0);
+	Copies->AddInstances(Transforms, false, true);
+	if (bColors) for (int32 i = 0; i < Colors.Num(); ++i)
+	{
+		const float C[3] = { Colors[i].R, Colors[i].G, Colors[i].B };
+		Copies->SetCustomData(i, MakeArrayView(C, 3), false);
+	}
+	Copies->MarkRenderStateDirty();
+}
+
+// ---------------------------------------------------------------- the train
+AMarinaTrain::AMarinaTrain()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
+}
+
+void AMarinaTrain::BeginPlay()
+{
+	Super::BeginPlay();
+	for (int32 i = 1; i < Track.Num(); ++i) Length += FVector::Dist(Track[i - 1], Track[i]);
+	for (int32 i = 0; i <= NumCars; ++i)
+	{
+		UStaticMesh* Mesh = i == 0 ? Loco.Get() : (Cars.Num() ? Cars[(i * 7) % Cars.Num()].Get() : nullptr);
+		if (!Mesh) continue;
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+		C->SetMobility(EComponentMobility::Movable);
+		C->SetStaticMesh(Mesh);
+		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->SetupAttachment(GetRootComponent());
+		C->RegisterComponent();
+		Units.Add(C);
+	}
+	Head = Length * 0.62f; // already on the bridge when you arrive
+}
+
+bool AMarinaTrain::PointAt(float D, FTransform& Out) const
+{
+	if (D < 0) return false;
+	for (int32 i = 1; i < Track.Num(); ++i)
+	{
+		const FVector Seg = Track[i] - Track[i - 1]; const float L = Seg.Size();
+		if (D <= L && L > 0) { Out = FTransform(Seg.Rotation(), Track[i - 1] + Seg * (D / L)); return true; }
+		D -= L;
+	}
+	return false;
+}
+
+void AMarinaTrain::Tick(float Dt)
+{
+	Super::Tick(Dt);
+	if (Length <= 0 || !Units.Num()) return;
+	Head += Speed * Dt;
+	if (Head - LocoGap - CarGap * NumCars > Length) { Rest += Dt; if (Rest > RestSeconds) { Rest = 0; Head = 0; } }
+	for (int32 i = 0; i < Units.Num(); ++i)
+	{
+		FTransform T; const bool bOn = PointAt(i == 0 ? Head : Head - LocoGap - CarGap * (i - 1), T);
+		Units[i]->SetVisibility(bOn);
+		if (bOn) Units[i]->SetWorldTransform(T);
+	}
+}
+
+// ---------------------------------------------------------------- on-screen text
+void AMarinaHUD::DrawHUD()
+{
+	Super::DrawHUD();
+	if (!Canvas || !GEngine || !PlayerOwner || FParse::Param(FCommandLine::Get(), TEXT("NoMarinaText"))) return;
+	FString Dir; if (FParse::Value(FCommandLine::Get(), TEXT("MarinaShots="), Dir)) return;
+	Shown += GetWorld()->GetDeltaSeconds();
+	const APawn* P = PlayerOwner->GetPawn(); if (!P) return;
+	if (!Info.IsValid()) for (TActorIterator<AMarinaInfo> It(GetWorld()); It; ++It) { Info = *It; break; }
+	const float K = FMath::Max(1.f, Canvas->ClipY / 1080.f);
+	UFont* Font = GEngine->GetMediumFont();
+	FString Where;
+	if (Info.IsValid())
+	{
+		const int32 I = Info->Nearest(P->GetActorLocation(), 1500.f);
+		if (I != INDEX_NONE) Where = FString::Printf(TEXT("%s Dock  -  near slip %s"), *Info->SlipKeys[I].Left(1), *Info->SlipKeys[I]);
+	}
+	if (!Where.IsEmpty()) DrawText(Where, FLinearColor(1, 1, 1, 0.9f), 28 * K, 24 * K, Font, 1.5f * K);
+	if (Shown < 14.f)
+		DrawText(TEXT("W A S D walk    Mouse look    Shift jog    F fly (Space up, C down)    Esc quit"),
+			FLinearColor(1, 1, 1, FMath::Clamp(14.f - Shown, 0.f, 1.f) * 0.9f), 28 * K, Canvas->ClipY - 56 * K, Font, 1.4f * K);
+}
+
+// ---------------------------------------------------------------- game rules and the photographer
+AMarinaGameMode::AMarinaGameMode()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	DefaultPawnClass = AMarinaCharacter::StaticClass();
+	HUDClass = AMarinaHUD::StaticClass();
+}
+
+void AMarinaGameMode::BeginPlay()
+{
+	Super::BeginPlay();
+	if (!FParse::Value(FCommandLine::Get(), TEXT("MarinaShots="), ShotDir)) return;
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It) if (It->ActorHasTag(TEXT("Shot"))) Shots.Add(*It);
+	Shots.Sort([](const TWeakObjectPtr<AActor>& A, const TWeakObjectPtr<AActor>& B) { return A->Tags.Last().LexicalLess(B->Tags.Last()); });
+	UE_LOG(LogMarina, Display, TEXT("SHOTS %d cameras"), Shots.Num());
+	ShotIndex = 0;
+}
+
+void AMarinaGameMode::Tick(float Dt)
+{
+	Super::Tick(Dt);
+	if (ShotIndex < 0) return;
+	APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (!PC) return;
+	ShotTime += Dt;
+	if (ShotIndex >= Shots.Num()) { if (ShotTime > 2.f) FPlatformMisc::RequestExit(false); return; }
+	AActor* Cam = Shots[ShotIndex].Get();
+	if (Cam && PC->GetViewTarget() != Cam) PC->SetViewTarget(Cam);
+	const float Settle = ShotIndex == 0 ? 14.f : 4.f; // let light, reflections and textures settle
+	if (!bTaken && FpsFrame == 0 && ShotTime > Settle - 2.f) { FpsFrom = FPlatformTime::Seconds(); FpsFrame = GFrameCounter; }
+	if (!bTaken && ShotTime > Settle)
+	{
+		const FString Name = Cam ? Cam->Tags.Last().ToString() : FString::FromInt(ShotIndex);
+		FScreenshotRequest::RequestScreenshot(FPaths::Combine(ShotDir, Name + TEXT(".png")), false, false);
+		UE_LOG(LogMarina, Display, TEXT("SHOT %s fps=%.0f"), *Name, (GFrameCounter - FpsFrame) / FMath::Max(0.001, FPlatformTime::Seconds() - FpsFrom));
+		FpsFrame = 0;
+		bTaken = true;
+	}
+	if (ShotTime > Settle + 1.f) { ++ShotIndex; ShotTime = 0.f; bTaken = false; }
+}
