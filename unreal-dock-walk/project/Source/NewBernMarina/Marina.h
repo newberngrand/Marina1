@@ -65,7 +65,7 @@ public:
 };
 
 /** A freight train that crosses the river on the trestle, southbound as on the website, again and again.
- *  It also runs in the editor, without pressing Play. */
+ *  Meant to run in the editor without Play too, but that has not been seen working. */
 UCLASS()
 class NEWBERNMARINA_API AMarinaTrain : public AActor
 {

@@ -26,8 +26,8 @@ The Unreal project itself is large, so it lives outside the website and outside 
 A game controller works too. You can't fall off the docks.
 
 The freight train rolls onto the bridge just as you press Play, to your right as you walk down C Dock. It takes about
-a minute and a half to cross, and comes back about a minute after that. It also runs in the editor before you press
-Play. To change it, click *Freight Train* in the Outliner: `Speed`, `Num Cars` and `Rest Seconds`.
+a minute and a half to cross, and comes back about a minute after that. It only shows
+while you are playing. To change it, click *Freight Train* in the Outliner: `Speed`, `Num Cars` and `Rest Seconds`.
 
 ## Build it again after the website's dock walk changes
 
