@@ -84,6 +84,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") float StartAt = 62000.f;    // where the engine is when you arrive: about to roll onto the bridge
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") float LocoGap = 1650.f;    // engine middle to first car
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") float CarGap = 1340.f;     // car middle to car middle
+	/** The film camera drives the train itself: how far along the track the engine is (below zero: let it run). */
+	float FilmHead = -1.f;
 
 private:
 	void MakeUp();
@@ -91,6 +93,40 @@ private:
 	UPROPERTY(Transient, DuplicateTransient) TArray<TObjectPtr<UStaticMeshComponent>> Units;
 	float Head = 0.f, Length = 0.f, Rest = 0.f;
 	int32 LastLog = -1;
+};
+
+/** Seagulls: some circle and glide, some stand about turning their heads, some rest on the water. */
+UCLASS()
+class NEWBERNMARINA_API AMarinaGulls : public AActor
+{
+	GENERATED_BODY()
+public:
+	AMarinaGulls();
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") TObjectPtr<UStaticMesh> FlyMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") TObjectPtr<UStaticMesh> StandMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") TObjectPtr<UStaticMesh> HeadMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") FVector Neck = FVector(10.f, 0.f, 23.f);   // where the head turns
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") TArray<FVector> Circles;      // one flying gull around each point
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") TArray<FTransform> Perches;   // one standing gull each; below the water line it floats
+
+	/** The film places its own gulls: where each one is and how hard it flaps (0 glides, 1 flaps). */
+	void Direct(int32 Index, bool bShow, const FVector& At, const FRotator& Turn, float Flap);
+
+private:
+	struct FFlyer { FVector Middle; float Size, Wide, Angle, Turn, Speed, Flap; };
+	struct FSitter { FVector At; float Yaw, Look, Nod, ToLook, ToNod, Wait; };
+	UStaticMeshComponent* Make(UStaticMesh* Mesh, float Size);
+	static FVector Path(const FFlyer& B, float Angle);
+	TArray<FFlyer> Flyers;
+	TArray<FSitter> Sitters;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Flying;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Bodies;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Heads;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Directed;
+	FRandomStream Dice = FRandomStream(4);
 };
 
 UCLASS()
@@ -123,7 +159,8 @@ private:
 	uint64 FpsFrame = 0;
 	bool bTaken = false;
 
-	struct FFilmPoint { FString Shot; FVector At; FRotator Look; float Fov; };
+	struct FFilmGull { FVector At; FRotator Turn; float Flap; };
+	struct FFilmPoint { FString Shot; FVector At; FRotator Look; float Fov; float Train; TArray<FFilmGull> Gulls; };
 	bool LoadFilm(const FString& File);
 	void FilmTick(APlayerController* PC);
 	TArray<FFilmPoint> Film;

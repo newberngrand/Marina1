@@ -223,7 +223,8 @@ void AMarinaTrain::Tick(float Dt)
 	if (!Units.Num()) MakeUp();
 	if (Length <= 0 || !Units.Num()) return;
 	Head += Speed * Dt;
-	if (Head - LocoGap - CarGap * NumCars > Length) { Rest += Dt; if (Rest > RestSeconds) { Rest = 0; Head = 0; } }
+	if (FilmHead >= 0.f) { Head = FilmHead; Rest = 0.f; }
+	else if (Head - LocoGap - CarGap * NumCars > Length) { Rest += Dt; if (Rest > RestSeconds) { Rest = 0; Head = 0; } }
 	for (int32 i = 0; i < Units.Num(); ++i)
 	{
 		// every piece rides on its two sets of wheels, so it tips smoothly where the track climbs to the bridge
@@ -234,6 +235,98 @@ void AMarinaTrain::Tick(float Dt)
 	}
 	const int32 Second = FMath::FloorToInt(GetWorld()->GetTimeSeconds());
 	if (GetWorld()->IsGameWorld() && Second / 10 != LastLog) { LastLog = Second / 10; UE_LOG(LogMarina, Display, TEXT("TRAIN t=%d engine at %s"), Second, *Units[0]->GetComponentLocation().ToCompactString()); }
+}
+
+// ---------------------------------------------------------------- seagulls
+AMarinaGulls::AMarinaGulls()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
+}
+
+UStaticMeshComponent* AMarinaGulls::Make(UStaticMesh* Mesh, float Size)
+{
+	UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
+	C->SetMobility(EComponentMobility::Movable);
+	C->SetStaticMesh(Mesh);
+	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	C->SetBoundsScale(1.6f);   // room for the wings to beat
+	C->SetupAttachment(GetRootComponent());
+	C->SetRelativeScale3D(FVector(Size));
+	C->SetCustomPrimitiveDataFloat(0, Dice.FRandRange(17.f, 21.f));   // about three wingbeats a second
+	C->SetCustomPrimitiveDataFloat(1, Dice.FRandRange(0.f, 6.28f));
+	C->SetCustomPrimitiveDataFloat(2, 0.f);
+	C->RegisterComponent();
+	return C;
+}
+
+FVector AMarinaGulls::Path(const FFlyer& B, float A)
+{
+	return B.Middle + FVector(B.Size * (FMath::Cos(A) + 0.28f * FMath::Cos(2.f * A + B.Wide)), B.Size * (0.85f * FMath::Sin(A) + 0.2f * FMath::Sin(2.f * A + 2.f * B.Wide)), 260.f * FMath::Sin(A + B.Wide) + 90.f * FMath::Sin(3.f * A));
+}
+
+void AMarinaGulls::BeginPlay()
+{
+	Super::BeginPlay();
+	if (!FlyMesh || !StandMesh || !HeadMesh) return;
+	auto Pick = [this](float From, float To) { return (float)Dice.FRandRange(From, To); };
+	for (const FVector& C : Circles)
+	{
+		Flyers.Add({ C, Pick(1300.f, 3200.f), Pick(0.f, 6.28f), Pick(0.f, 6.28f), Pick(0.f, 1.f) < 0.5f ? -1.f : 1.f, Pick(820.f, 1050.f), 0.f });
+		Flying.Add(Make(FlyMesh, Pick(0.94f, 1.08f)));
+	}
+	for (const FTransform& P : Perches)
+	{
+		Sitters.Add({ P.GetLocation(), (float)P.Rotator().Yaw, 0.f, 0.f, 0.f, 0.f, Pick(0.f, 3.f) });
+		const float Size = Pick(0.94f, 1.08f);
+		Bodies.Add(Make(StandMesh, Size));
+		UStaticMeshComponent* H = Make(HeadMesh, 1.f);
+		H->AttachToComponent(Bodies.Last(), FAttachmentTransformRules::KeepRelativeTransform);
+		H->SetRelativeLocation(Neck);
+		Heads.Add(H);
+	}
+	UE_LOG(LogMarina, Display, TEXT("GULLS %d flying, %d sitting"), Flying.Num(), Bodies.Num());
+}
+
+void AMarinaGulls::Tick(float Dt)
+{
+	Super::Tick(Dt);
+	const float Now = GetWorld()->GetTimeSeconds();
+	for (int32 i = 0; i < Flying.Num(); ++i)
+	{
+		FFlyer& B = Flyers[i];
+		const float E = 0.02f * B.Turn;
+		const FVector P = Path(B, B.Angle), Next = Path(B, B.Angle + E), Last = Path(B, B.Angle - E);
+		const FVector Way = (Next - Last) * 0.5f, Bend = Next + Last - 2.f * P;
+		const float Step = FMath::Max(1.f, (float)Way.Size());                                   // cm flown per step along the path
+		const float Sideways = (Way.X * Bend.Y - Way.Y * Bend.X) / (Step * Step * Step);         // how tightly it is turning, right is positive
+		const float Bank = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(B.Speed * B.Speed * Sideways / 981.f)), -55.f, 55.f);
+		const float Climb = Way.Z / Step;
+		const float Want = Climb > 0.05f || FMath::Sin(Now * 0.5f + B.Wide * 3.f) > 0.75f ? 1.f : 0.f;   // beats its wings to climb, glides down
+		B.Flap = FMath::FInterpTo(B.Flap, Want, Dt, 2.f);
+		Flying[i]->SetWorldLocationAndRotation(P, FRotator(FMath::RadiansToDegrees(FMath::Asin(Climb)) * 0.7f + 3.f * B.Flap, FMath::RadiansToDegrees(FMath::Atan2(Way.Y, Way.X)), Bank));
+		Flying[i]->SetCustomPrimitiveDataFloat(2, B.Flap);
+		B.Angle += E * B.Speed * Dt / Step;
+	}
+	for (int32 i = 0; i < Bodies.Num(); ++i)
+	{
+		FSitter& B = Sitters[i];
+		if ((B.Wait -= Dt) < 0.f) { B.Wait = Dice.FRandRange(0.7f, 4.f); B.ToLook = Dice.FRandRange(-75.f, 75.f); B.ToNod = Dice.FRandRange(-14.f, 8.f); }   // quick looks about, as gulls do
+		B.Look = FMath::FInterpTo(B.Look, B.ToLook, Dt, 7.f); B.Nod = FMath::FInterpTo(B.Nod, B.ToNod, Dt, 7.f);
+		const bool bAfloat = B.At.Z < 0.f; const float W = Now * 0.9f + i * 1.7f;
+		Bodies[i]->SetWorldLocationAndRotation(B.At + FVector(0, 0, bAfloat ? 1.6f * FMath::Sin(W) : 0.f), FRotator(bAfloat ? 3.f * FMath::Sin(W * 1.3f) : 0.f, B.Yaw + (bAfloat ? 14.f * FMath::Sin(W * 0.21f) : 0.f), bAfloat ? 3.f * FMath::Cos(W) : 0.f));
+		Heads[i]->SetRelativeRotation(FRotator(B.Nod, B.Look, 0.f));
+	}
+}
+
+void AMarinaGulls::Direct(int32 Index, bool bShow, const FVector& At, const FRotator& Turn, float Flap)
+{
+	while (bShow && FlyMesh && Directed.Num() <= Index) Directed.Add(Make(FlyMesh, 1.f));
+	if (!Directed.IsValidIndex(Index)) return;
+	Directed[Index]->SetVisibility(bShow);
+	if (!bShow) return;
+	Directed[Index]->SetWorldLocationAndRotation(At, Turn);
+	Directed[Index]->SetCustomPrimitiveDataFloat(2, Flap);
 }
 
 // ---------------------------------------------------------------- on-screen text
@@ -311,7 +404,11 @@ bool AMarinaGameMode::LoadFilm(const FString& File)
 	for (const FString& Line : Lines)
 	{
 		TArray<FString> V; Line.ParseIntoArrayWS(V);
-		if (V.Num() == 7) Film.Add({ V[0], FVector(FCString::Atod(*V[1]), FCString::Atod(*V[2]), FCString::Atod(*V[3])), FRotator(FCString::Atod(*V[4]), FCString::Atod(*V[5]), 0), FCString::Atof(*V[6]) });
+		if (V.Num() < 8) continue;
+		auto N = [&V](int32 i) { return FCString::Atod(*V[i]); };
+		FFilmPoint P{ V[0], FVector(N(1), N(2), N(3)), FRotator(N(4), N(5), 0), (float)N(6), (float)N(7), {} };
+		for (int32 i = 8; i + 6 < V.Num(); i += 7) P.Gulls.Add({ FVector(N(i), N(i + 1), N(i + 2)), FRotator(N(i + 3), N(i + 4), N(i + 5)), (float)N(i + 6) });
+		Film.Add(P);
 	}
 	FParse::Value(FCommandLine::Get(), TEXT("MarinaFilmOut="), FilmDir);
 	FParse::Value(FCommandLine::Get(), TEXT("MarinaFilmEvery="), FilmEvery);
@@ -332,6 +429,9 @@ void AMarinaGameMode::FilmTick(APlayerController* PC)
 	if (PC->GetViewTarget() != FilmCamera) PC->SetViewTarget(FilmCamera);
 	FilmCamera->SetActorLocationAndRotation(P.At, P.Look);
 	FilmCamera->GetCameraComponent()->SetFieldOfView(P.Fov);
+	for (TActorIterator<AMarinaTrain> It(GetWorld()); It; ++It) It->FilmHead = P.Train;
+	for (TActorIterator<AMarinaGulls> It(GetWorld()); It; ++It)
+		for (int32 i = 0; i < 4; ++i) { const bool bShow = P.Gulls.IsValidIndex(i); It->Direct(i, bShow, bShow ? P.Gulls[i].At : FVector::ZeroVector, bShow ? P.Gulls[i].Turn : FRotator::ZeroRotator, bShow ? P.Gulls[i].Flap : 0.f); }
 	if (FilmWait > 0) { --FilmWait; return; }
 	if (FilmFrame % FilmEvery == 0)
 		FScreenshotRequest::RequestScreenshot(FPaths::Combine(FilmDir, FString::Printf(TEXT("%s_%05d.png"), *P.Shot, FilmFrame / FilmEvery)), false, false);

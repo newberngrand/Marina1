@@ -29,6 +29,10 @@ The freight train rolls onto the bridge just as you press Play, to your right as
 a minute and a half to cross, and comes back about a minute after that. It only shows
 while you are playing. To change it, click *Freight Train* in the Outliner: `Speed`, `Num Cars` and `Rest Seconds`.
 
+Ring-billed gulls circle over the river and the docks, stand on the boards and the pedestals, and rest on the water. They
+also show only while playing. Click *Seagulls* in the Outliner to move them: `Circles` holds one point for each flying gull,
+`Perches` one spot for each standing or floating gull.
+
 ## Build it again after the website's dock walk changes
 
 Close Unreal first. Then open the Start menu, type **PowerShell**, open it, and paste these two lines one at a time:
@@ -117,11 +121,12 @@ Please don't add the Unreal project, videos or models to the website folder. Eve
 | `build_marina.ps1` | Does everything, in order |
 | `tools\export_dock_walk.py`, `tools\capture.js` | Copy the marina out of the website's dock walk |
 | `tools\lighthouse.js` | The Lighthouse power pedestal, modelled from the maker's photos and dimensions |
-| `tools\film_route.py`, `tools\film_video.py` | Plan the video's camera path, and join the frames into a video |
+| `tools\gull.js` | The ring-billed gull, built feather by feather, flying and standing |
+| `tools\film_route.py`, `tools\film_video.py` | Plan the video's camera path, the train's timing and the gulls that fly along, and join the frames into a video |
 | `tools\check_export.py` | Loads every exported file and checks sizes and shapes |
 | `unreal\grow_trees.py` | Grows a realistic tree using Unreal's own plant tool |
 | `unreal\setup_marina.py` | Builds the level: materials, water, sky, lights, boats, cameras |
-| `project\` | The small walking game: visitor, freight train, on-screen text |
+| `project\` | The small walking game: visitor, freight train, seagulls, on-screen text |
 
 If the website's dock walk code changes a lot, the export may stop and say which line it can't find. That is on
 purpose, so it never exports something wrong without telling you. Ask Claude to update `HOOKS` in

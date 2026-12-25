@@ -94,7 +94,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_text(h.replace('<head>', '<head><base href="/">'), 'text/html; charset=utf-8')
         if path == '/__patched/dock-walk.js':
             return self.send_text(self.server.js, 'text/javascript; charset=utf-8')
-        if path in ('/__tools/capture.js', '/__tools/lighthouse.js'):
+        if path in ('/__tools/capture.js', '/__tools/lighthouse.js', '/__tools/gull.js'):
             with open(os.path.join(HERE, os.path.basename(path)), encoding='utf-8') as f:
                 return self.send_text(f.read(), 'text/javascript; charset=utf-8')
         return super().do_GET()

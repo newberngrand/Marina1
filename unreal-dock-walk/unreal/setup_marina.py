@@ -253,6 +253,27 @@ def materials(T):
         if cc: m.out(CUSTOM_DATA0=0.9, CUSTOM_DATA1=0.05)
         m.bob(); M[name] = m.done()
 
+    # -- seagulls: the wings are modelled flat, and this bends them; each bird sets its own rate, phase and how hard it flaps
+    m = Mat('M_Gull', tangent_space_normal=False, shading_model=unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
+    knob = lambda name, i, v: m.node('ScalarParameter', parameter_name=name, default_value=v, use_custom_primitive_data=True, primitive_data_index=i)
+    bird = dict(P=m.node('PreSkinnedPosition'), N=m.node('PreSkinnedNormal'), UV=m.uv(), T=m.node('Time'), Rate=knob('FlapRate', 0, 18), Phase=knob('FlapPhase', 1, 0), Amp=knob('Flapping', 2, 0))
+    BEND = """
+float a = T * Rate + Phase, up = sin(a), rise = cos(a), sd = P.y < 0 ? -1 : 1, s = max(0, abs(P.y) - 3.5), th = 0; float3 p = P, n = N;
+if (UV.y > 0.5) {
+  float arm = lerp(0.13, 0.14 + 0.56 * up, Amp), hand = lerp(-0.16, -0.14 - 0.42 * rise, Amp), Y = 3.5, Z = 0;
+  for (int q = 0; q < 16; q++) { float m = (q + 0.5) / 16 * s; th = arm * min(1, m / 5) + hand * smoothstep(14, 34, m); Y += cos(th) * s / 16; Z += sin(th) * s / 16; }
+  float h = P.z + (P.x - 7) * 0.2 * rise * Amp * s / 55;
+  p = float3(P.x - max(0, s - 18) * 0.26 * Amp * saturate(rise), sd * (Y - h * sin(th)), Z + h * cos(th));
+  n = float3(N.x, sd * (N.y * sd * cos(th) - N.z * sin(th)), N.y * sd * sin(th) + N.z * cos(th)); }
+p.z -= 1.6 * up * Amp;
+"""
+    def world(v):
+        t = m.node('Transform', transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD); m.link(v, t); return t
+    vi = m.node('VertexInterpolator'); m.link(world(m.hlsl(F3, BEND + 'return n;', **bird)), vi)
+    m.out(BASE_COLOR=m.vc(), ROUGHNESS=0.75, SPECULAR=0.35, NORMAL=vi, WORLD_POSITION_OFFSET=world(m.hlsl(F3, BEND + 'return p - P;', **bird)),
+          SUBSURFACE_COLOR=m.hlsl(F3, 'return C * 0.22 * step(0.5, UV.y);', C=m.vc(), UV=m.uv()))
+    M['Gull'] = m.done()
+
     # -- cars
     m = Mat('M_CarPaint', shading_model=unreal.MaterialShadingModel.MSM_CLEAR_COAT)
     m.out(BASE_COLOR=m.inst(), ROUGHNESS=0.35, METALLIC=0.2, CUSTOM_DATA0=1.0, CUSTOM_DATA1=0.03); M['CarPaint'] = m.done()
@@ -334,7 +355,7 @@ def dress(mesh, name, M):
 
 
 SOLID = {'dock_walkable', 'gangways', 'land', 'far_shore', 'fence_panels', 'pedestal', 'piling', 'riverwalk', 'streets', 'gazebo', 'trestle', 'road_bridge', 'lamp_post', 'car'}
-FLAT = {'land', 'far_shore', 'riverwalk', 'streets', 'dock_walkable', 'signs_slips', 'signs_letters', 'seawall', 'piling', 'piling_cap', 'lamp_post', 'lamp_glass', 'pedestal_light', 'railroad_tie'}   # few triangles: Nanite would not help
+FLAT = {'land', 'far_shore', 'riverwalk', 'streets', 'dock_walkable', 'signs_slips', 'signs_letters', 'seawall', 'piling', 'piling_cap', 'lamp_post', 'lamp_glass', 'pedestal_light', 'railroad_tie', 'gull_fly', 'gull_stand', 'gull_head'}   # few triangles: Nanite would not help
 FOLDERS = [('boat_', 'Boats'), ('tree_', 'Trees'), ('far_', 'Distance'), ('walls_', 'Downtown'), ('roofs_', 'Downtown'), ('building', 'Downtown'), ('steeples', 'Downtown'), ('car', 'Downtown'), ('streets', 'Downtown'),
            ('rail', 'Railroad'), ('trestle', 'Railroad'), ('land', 'Ground'), ('riverwalk', 'Ground'), ('seawall', 'Ground'), ('fence', 'Ground'), ('lamp', 'Ground'), ('gazebo', 'Ground'), ('pool', 'Ground')]
 folder_of = lambda n: next((f for p, f in FOLDERS if n.startswith(p)), 'Docks')
@@ -457,7 +478,7 @@ def build(meshes, M):
     else: lvl.new_level(path)
     L = sky(); I, C = LAY['instances'], LAY['instance_colors']; grown = grown_trees()
     for n, mesh in meshes.items():
-        if n in I or n.startswith('train_'): continue
+        if n in I or n.startswith(('train_', 'gull_')): continue
         a = spawn(unreal.StaticMeshActor, n, folder_of(n)); c = a.static_mesh_component; c.set_static_mesh(mesh)
         collide(c, n in SOLID or n.startswith('walls_'))
         if n == 'dock_walkable': a.set_actor_hidden_in_game(True); c.set_editor_property('cast_shadow', False); c.set_visibility(False)
@@ -475,12 +496,28 @@ def build(meshes, M):
     lights(L)
     t = spawn(unreal.MarinaTrain, 'Freight Train', 'Railroad')
     t.set_editor_property('loco', meshes['train_loco']); t.set_editor_property('cars', [meshes['train_hopper_' + k] for k in 'abcd']); t.set_editor_property('track', [unreal.Vector(*p) for p in LAY['train_track']])
+    gulls(meshes)
     i = spawn(unreal.MarinaInfo, 'Slip Names', 'Docks'); i.set_editor_property('slip_keys', [s['key'] for s in LAY['slips']]); i.set_editor_property('slip_spots', [unreal.Vector(*s['stand']) for s in LAY['slips']])
     s = LAY['start']; p = s['at']; spawn(unreal.PlayerStart, 'Start (head of C Dock)', 'Docks', (p[0], p[1], p[2] + 95), (0, start_dock()[0], 0))
     cameras()
     world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world(); world.get_world_settings().set_editor_property('default_game_mode', unreal.MarinaGameMode)
     lvl.save_current_level(); EAL.save_directory(ROOT, True, True)
     log('level saved with', len(actors.get_all_level_actors()), 'actors')
+
+
+def gulls(meshes):  # circling over the river and the docks, standing on the boards and the pedestals, and resting on the water
+    import random; rng = random.Random(5); yaw, on, L = start_dock(); V = unreal.Vector
+    g = spawn(unreal.MarinaGulls, 'Seagulls', 'Gulls')
+    for k, n in (('fly_mesh', 'gull_fly'), ('stand_mesh', 'gull_stand'), ('head_mesh', 'gull_head')): g.set_editor_property(k, meshes[n])
+    g.set_editor_property('neck', V(*LAY['gull_head']))
+    g.set_editor_property('circles', [V(*on(L * f, a)[:2], z) for f, a, z in ((0.12, 500, 2300), (0.2, -900, 2600), (0.45, 1500, 2100), (0.5, -1200, 2500), (0.8, 0, 2300), (1.0, 900, 1500), (1.08, -700, 1000), (1.15, 1800, 1300),
+                                          (1.2, -2500, 1800), (0.9, 5200, 1700), (0.6, 6500, 2200), (0.35, -4200, 2400), (1.35, 300, 900), (0.0, 3200, 2600))])
+    e = LAY['docks'][0]['outline']; e = ((e[1][0] + e[2][0]) / 2, (e[1][1] + e[2][1]) / 2, e[1][2] + 1.5)   # the river end of A Dock, close to the railroad bridge
+    spots = [(e[0], e[1] - 60, e[2], 118), (e[0] - 5, e[1] - 150, e[2], 98)]
+    for f, a in ((0.33, 70), (0.335, -40), (0.62, 85), (0.86, -80), (0.9, 60), (0.965, 45), (0.972, -30), (0.985, 80)): p = on(L * f, a); spots.append((p[0], p[1], p[2] + 1.5, rng.uniform(0, 360)))
+    for i in (12, 47, 73, 88, 109, 131, 150, 171, 196): p = LAY['instances']['pedestal'][i]; spots.append((p[0], p[1], p[2] + 111.6, rng.uniform(0, 360)))
+    for f, a in ((1.03, 500), (1.04, 640), (1.035, 760), (1.1, -900), (0.9, 5400), (0.88, 5600), (1.2, 1500), (1.21, 1720)): p = on(L * f, a); spots.append((p[0], p[1], -10.5, rng.uniform(0, 360)))   # afloat, legs under water
+    g.set_editor_property('perches', [unreal.Transform(V(x, y, z), unreal.Rotator(yaw=q), V(1, 1, 1)) for x, y, z, q in spots])
 
 
 def start_dock():  # the dock below the starting gangway: its yaw, and a function giving points along its middle
