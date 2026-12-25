@@ -211,9 +211,9 @@ export async function run(e, x) {
   jobs.push(signs('slips', X.pedestals, 16, 160, 96, (c, p, w, h) => {
     c.fillStyle = byKey[p[0]].color; c.fillRect(0, 0, w, h); c.strokeStyle = '#fff'; c.lineWidth = 6; c.strokeRect(6, 6, w - 12, h - 12);
     c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = 'bold ' + (p[0].length > 3 ? 48 : 58) + 'px Arial'; c.fillText(p[0], w / 2, h / 2 + 3);
-  }, p => [1, -1].map(sd => { // a plate on the back of the head (dock side) and one on the tapered body (slip side)
-    const th = p[3], n = [Math.sin(th) * sd, 0, Math.cos(th) * sd], r = [n[2], 0, -n[0]], off = sd < 0 ? 0.427 : 0.368, h = sd < 0 ? 2.62 : 1.17;
-    return { c: [E.wx(p[1]) + n[0] * off, D + h, E.wz(p[2]) + n[2] * off], r, w: sd < 0 ? 0.56 : 0.44, h: sd < 0 ? 0.336 : 0.264, n, lean: sd < 0 ? -0.005 : 0.015 };
+  }, p => [1, -1].map(sd => { // a plate on the head, above the hose hooks, on the dock side and the slip side
+    const th = p[3], n = [Math.sin(th) * sd, 0, Math.cos(th) * sd], r = [n[2], 0, -n[0]], off = 0.427, h = 2.62;
+    return { c: [E.wx(p[1]) + n[0] * off, D + h, E.wz(p[2]) + n[2] * off], r, w: 0.56, h: 0.336, n, lean: -0.005 };
   })));
   jobs.push(signs('letters', X.letters, 4, 256, 256, (c, t, w) => {
     c.fillStyle = '#0e2a4a'; c.fillRect(0, 0, w, w); c.strokeStyle = '#e8b648'; c.lineWidth = 12; c.strokeRect(14, 14, w - 28, w - 28);

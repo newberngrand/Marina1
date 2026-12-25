@@ -500,7 +500,7 @@ def cameras():  # viewpoints for stills; the -MarinaShots option photographs eac
     # the train where it is when this picture is taken (about 35 seconds after the start), and a power pedestal from its slip and from the dock
     t = min(LAY['train_track'], key=lambda q: abs(q[1] - 23000)); views.append(('04b_train', (t[0] + 4200, t[1] + 3000, 420), (3, 205), 75))
     q = LAY['instances']['pedestal'][60]; turn = 2 * math.atan2(q[5], q[6])
-    for name, a in (('10_pedestal', turn + math.radians(90 - 28)), ('11_pedestal_dock', turn - math.radians(90 + 28))):
+    for name, a in (('10_pedestal', turn + math.radians(35)), ('11_pedestal_dock', turn - math.radians(35))):
         views.append((name, (q[0] + 185 * math.cos(a), q[1] + 185 * math.sin(a), q[2] + 115), (-17, math.degrees(a) + 180), 55))
     for name, loc, (pitch, yaw), fov in views:
         a = spawn(unreal.CameraActor, name, 'Cameras', loc, (pitch, yaw, 0)); c = a.camera_component; c.set_editor_property('field_of_view', fov); c.set_editor_property('constrain_aspect_ratio', False)
