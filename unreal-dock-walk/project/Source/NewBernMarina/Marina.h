@@ -64,29 +64,33 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Marina") void Fill(UStaticMesh* Mesh, const TArray<FTransform>& Transforms, const TArray<FLinearColor>& Colors);
 };
 
-/** A freight train that crosses the river on the trestle, rests, and comes again. */
+/** A freight train that crosses the river on the trestle, southbound as on the website, again and again.
+ *  It also runs in the editor, without pressing Play. */
 UCLASS()
 class NEWBERNMARINA_API AMarinaTrain : public AActor
 {
 	GENERATED_BODY()
 public:
 	AMarinaTrain();
-	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual bool ShouldTickIfViewportsOnly() const override { return true; }
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") TObjectPtr<UStaticMesh> Loco;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") TArray<TObjectPtr<UStaticMesh>> Cars;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") TArray<FVector> Track;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") int32 NumCars = 14;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") int32 NumCars = 24;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") float Speed = 1340.f;      // 30 mph
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") float RestSeconds = 60.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") float RestSeconds = 10.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") float StartAt = 62000.f;    // where the engine is when you arrive: about to roll onto the bridge
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") float LocoGap = 1650.f;    // engine middle to first car
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") float CarGap = 1340.f;     // car middle to car middle
 
 private:
-	bool PointAt(float Distance, FTransform& Out) const;
-	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Units;
+	void MakeUp();
+	bool PointAt(float Distance, FVector& Out) const;
+	UPROPERTY(Transient, DuplicateTransient) TArray<TObjectPtr<UStaticMeshComponent>> Units;
 	float Head = 0.f, Length = 0.f, Rest = 0.f;
+	int32 LastLog = -1;
 };
 
 UCLASS()

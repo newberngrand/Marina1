@@ -294,9 +294,9 @@ def materials(T):
     # -- lights and signs
     m = Mat('M_Glow'); m.out(BASE_COLOR=m.color('Tint', (1, 0.95, 0.85)), EMISSIVE_COLOR=m.hlsl(F3, 'return C * B;', C=m.color('Glow', (1, 0.72, 0.4)), B=m.num('Brightness', 5)), ROUGHNESS=0.3); glow = m.done()
     b = dict(golden=6, afternoon=1.5, dusk=22)[TIME_OF_DAY]
-    M['DockLight'] = variant('MI_DockLight', glow, dict(Brightness=b)); M['LampGlow'] = variant('MI_LampGlow', glow, dict(Brightness=b * 1.4))
+    M['DockLight'] = variant('MI_DockLight', glow, dict(Brightness=dict(golden=1500, afternoon=2500, dusk=30)[TIME_OF_DAY]), dict(Glow=(1, 0.5, 0.05), Tint=(0.9, 0.5, 0.05))); M['LampGlow'] = variant('MI_LampGlow', glow, dict(Brightness=b * 1.4))
     m = Mat('M_Sign'); x = m.tex('Color', T['sign_slips'], m.uv()); m.out(BASE_COLOR=m.hlsl(F3, 'return A * 0.8;', A=(x, 'RGB')), ROUGHNESS=0.35); sign = m.done()
-    M['Sign_slips'] = sign; M['Sign_letters'] = variant('MI_Sign_letters', sign, textures=dict(Color=T['sign_letters']))
+    M['Sign_slips'] = sign; M['Sign_lighthouse'] = variant('MI_Sign_lighthouse', sign, textures=dict(Color=T['sign_lighthouse'])); M['Sign_letters'] = variant('MI_Sign_letters', sign, textures=dict(Color=T['sign_letters']))
     M['PoolWater'] = variant('MI_PoolWater', plain, dict(Rough=0.04, Worn=0), dict(Tint=(0.35, 0.8, 0.9)))
 
     # -- the river: Unreal's single-layer water, so light really enters it, with Lumen reflections and drifting ripples
@@ -334,7 +334,7 @@ def dress(mesh, name, M):
 
 
 SOLID = {'dock_walkable', 'gangways', 'land', 'far_shore', 'fence_panels', 'pedestal', 'piling', 'riverwalk', 'streets', 'gazebo', 'trestle', 'road_bridge', 'lamp_post', 'car'}
-FLAT = {'land', 'far_shore', 'riverwalk', 'streets', 'dock_walkable', 'signs_slips', 'signs_letters', 'seawall', 'piling', 'piling_cap', 'lamp_post', 'lamp_glass', 'pedestal', 'pedestal_light', 'railroad_tie'}   # few triangles: Nanite would not help
+FLAT = {'land', 'far_shore', 'riverwalk', 'streets', 'dock_walkable', 'signs_slips', 'signs_letters', 'seawall', 'piling', 'piling_cap', 'lamp_post', 'lamp_glass', 'pedestal_light', 'railroad_tie'}   # few triangles: Nanite would not help
 FOLDERS = [('boat_', 'Boats'), ('tree_', 'Trees'), ('far_', 'Distance'), ('walls_', 'Downtown'), ('roofs_', 'Downtown'), ('building', 'Downtown'), ('steeples', 'Downtown'), ('car', 'Downtown'), ('streets', 'Downtown'),
            ('rail', 'Railroad'), ('trestle', 'Railroad'), ('land', 'Ground'), ('riverwalk', 'Ground'), ('seawall', 'Ground'), ('fence', 'Ground'), ('lamp', 'Ground'), ('gazebo', 'Ground'), ('pool', 'Ground')]
 folder_of = lambda n: next((f for p, f in FOLDERS if n.startswith(p)), 'Docks')
@@ -443,7 +443,7 @@ def sky():
 
 def lights(L):
     if not L['lamp']: return
-    spots = [(r[0], r[1], r[2] + 3.56 * FT, 1.0) for r in LAY['instances']['pedestal']] + [(r[0], r[1], r[2] + 11.6 * FT, 3.0) for r in LAY['instances']['lamp_glass']]
+    spots = [(r[0], r[1], r[2] + 3.2 * FT, 1.0) for r in LAY['instances']['pedestal']] + [(r[0], r[1], r[2] + 11.6 * FT, 3.0) for r in LAY['instances']['lamp_glass']]
     for i, (x, y, z, k) in enumerate(spots):
         c = spawn(unreal.PointLight, 'Light_%03d' % i, 'Lights', (x, y, z + 14)).get_component_by_class(unreal.PointLightComponent)
         for p, v in dict(mobility=unreal.ComponentMobility.MOVABLE, intensity_units=unreal.LightUnits.CANDELAS, intensity=L['lamp'] * k * 0.12, attenuation_radius=650 * math.sqrt(k), use_temperature=True, temperature=2900,
@@ -497,6 +497,11 @@ def cameras():  # viewpoints for stills; the -MarinaShots option photographs eac
     views = [('01_riverwalk', (p[0], p[1] - 500, p[2] + 200), (-4, yaw), 80), ('02_gangway', (g['top'][0], g['top'][1] - 120, g['top'][2] + 165), (-8, yaw), 85), ('03_c_dock', up(on(900), 160), (-3, yaw), 80),
              ('04_west_from_c', up(on(L * 0.45), 160), (0, 165), 75), ('05_boards', up(on(1500, 30), 40), (-8, yaw + 6), 65), ('06_slip', up(b, 160), (-4, 205), 80),
              ('07_downtown', up(on(L * 0.8), 170), (3, yaw - 180), 70), ('08_aerial', (p[0] + 9000, p[1] + 24000, 5200), (-15, -112), 65), ('09_high', (p[0] - 2000, p[1] + 14000, 11000), (-38, -80), 70)]
+    # the train where it is when this picture is taken (about 35 seconds after the start), and a power pedestal from its slip and from the dock
+    t = min(LAY['train_track'], key=lambda q: abs(q[1] - 23000)); views.append(('04b_train', (t[0] + 4200, t[1] + 3000, 420), (3, 205), 75))
+    q = LAY['instances']['pedestal'][60]; turn = 2 * math.atan2(q[5], q[6])
+    for name, a in (('10_pedestal', turn + math.radians(90 - 28)), ('11_pedestal_dock', turn - math.radians(90 + 28))):
+        views.append((name, (q[0] + 185 * math.cos(a), q[1] + 185 * math.sin(a), q[2] + 115), (-17, math.degrees(a) + 180), 55))
     for name, loc, (pitch, yaw), fov in views:
         a = spawn(unreal.CameraActor, name, 'Cameras', loc, (pitch, yaw, 0)); c = a.camera_component; c.set_editor_property('field_of_view', fov); c.set_editor_property('constrain_aspect_ratio', False)
         a.set_editor_property('tags', ['Shot', name])

@@ -4,6 +4,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -167,15 +168,17 @@ AMarinaTrain::AMarinaTrain()
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
 }
 
-void AMarinaTrain::BeginPlay()
+void AMarinaTrain::MakeUp()
 {
-	Super::BeginPlay();
+	Length = 0.f;
 	for (int32 i = 1; i < Track.Num(); ++i) Length += FVector::Dist(Track[i - 1], Track[i]);
+	if (Length <= 0.f || !Loco) return;
+	// the pieces are made fresh each time and never saved with the level
 	for (int32 i = 0; i <= NumCars; ++i)
 	{
-		UStaticMesh* Mesh = i == 0 ? Loco.Get() : (Cars.Num() ? Cars[(i * 7) % Cars.Num()].Get() : nullptr);
+		UStaticMesh* Mesh = i == 0 ? Loco.Get() : (Cars.Num() ? Cars[(i * 7 + i / 4) % Cars.Num()].Get() : nullptr);
 		if (!Mesh) continue;
-		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
 		C->SetMobility(EComponentMobility::Movable);
 		C->SetStaticMesh(Mesh);
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -183,16 +186,32 @@ void AMarinaTrain::BeginPlay()
 		C->RegisterComponent();
 		Units.Add(C);
 	}
-	Head = Length * 0.62f; // already on the bridge when you arrive
+	if (Units.Num())
+	{
+		USpotLightComponent* Lamp = NewObject<USpotLightComponent>(this, NAME_None, RF_Transient);
+		Lamp->SetMobility(EComponentMobility::Movable);
+		Lamp->SetupAttachment(Units[0]);
+		Lamp->SetRelativeLocationAndRotation(FVector(880.f, 0.f, 320.f), FRotator(-3.f, 0.f, 0.f));
+		Lamp->SetIntensityUnits(ELightUnits::Candelas);
+		Lamp->SetIntensity(20000.f);
+		Lamp->SetAttenuationRadius(12000.f);
+		Lamp->SetOuterConeAngle(14.f);
+		Lamp->SetInnerConeAngle(4.f);
+		Lamp->SetLightColor(FLinearColor(1.f, 0.88f, 0.68f));
+		Lamp->SetCastShadows(false);
+		Lamp->RegisterComponent();
+	}
+	Head = StartAt;
+	UE_LOG(LogMarina, Display, TEXT("TRAIN ready: %d pieces, %.0f m of track"), Units.Num(), Length / 100.f);
 }
 
-bool AMarinaTrain::PointAt(float D, FTransform& Out) const
+bool AMarinaTrain::PointAt(float D, FVector& Out) const
 {
 	if (D < 0) return false;
 	for (int32 i = 1; i < Track.Num(); ++i)
 	{
 		const FVector Seg = Track[i] - Track[i - 1]; const float L = Seg.Size();
-		if (D <= L && L > 0) { Out = FTransform(Seg.Rotation(), Track[i - 1] + Seg * (D / L)); return true; }
+		if (D <= L && L > 0) { Out = Track[i - 1] + Seg * (D / L); return true; }
 		D -= L;
 	}
 	return false;
@@ -201,15 +220,20 @@ bool AMarinaTrain::PointAt(float D, FTransform& Out) const
 void AMarinaTrain::Tick(float Dt)
 {
 	Super::Tick(Dt);
+	if (!Units.Num()) MakeUp();
 	if (Length <= 0 || !Units.Num()) return;
 	Head += Speed * Dt;
 	if (Head - LocoGap - CarGap * NumCars > Length) { Rest += Dt; if (Rest > RestSeconds) { Rest = 0; Head = 0; } }
 	for (int32 i = 0; i < Units.Num(); ++i)
 	{
-		FTransform T; const bool bOn = PointAt(i == 0 ? Head : Head - LocoGap - CarGap * (i - 1), T);
-		Units[i]->SetVisibility(bOn);
-		if (bOn) Units[i]->SetWorldTransform(T);
+		// every piece rides on its two sets of wheels, so it tips smoothly where the track climbs to the bridge
+		const float Mid = i == 0 ? Head : Head - LocoGap - CarGap * (i - 1), Half = i == 0 ? 579.f : 457.f;
+		FVector Front, Back; const bool bOn = PointAt(Mid + Half, Front) && PointAt(Mid - Half, Back);
+		Units[i]->SetVisibility(bOn, true);
+		if (bOn) Units[i]->SetWorldLocationAndRotation((Front + Back) * 0.5f, (Front - Back).Rotation());
 	}
+	const int32 Second = FMath::FloorToInt(GetWorld()->GetTimeSeconds());
+	if (GetWorld()->IsGameWorld() && Second / 10 != LastLog) { LastLog = Second / 10; UE_LOG(LogMarina, Display, TEXT("TRAIN t=%d engine at %s"), Second, *Units[0]->GetComponentLocation().ToCompactString()); }
 }
 
 // ---------------------------------------------------------------- on-screen text

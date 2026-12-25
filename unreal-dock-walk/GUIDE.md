@@ -25,6 +25,10 @@ The Unreal project itself is large, so it lives outside the website and outside 
 
 A game controller works too. You can't fall off the docks.
 
+The freight train rolls onto the bridge just as you press Play, to your right as you walk down C Dock. It takes about
+a minute and a half to cross, and comes back about a minute after that. It also runs in the editor before you press
+Play. To change it, click *Freight Train* in the Outliner: `Speed`, `Num Cars` and `Rest Seconds`.
+
 ## Build it again after the website's dock walk changes
 
 Close Unreal first. Then open the Start menu, type **PowerShell**, open it, and paste these two lines one at a time:
@@ -99,7 +103,7 @@ All of this is already on this computer. For another one:
   `marina-flythrough.mp4` is the best quality, and `marina-flythrough-web.mp4` is the small one for a web page. The
   camera path is in `tools\film_route.py`; add `-Draft` to `-Only film` for a quick look at a new path. The joining step
   needs the free program *ffmpeg*, which is already on this computer. It has no sound.
-- **Pictures**: `-Only shots` photographs nine viewpoints into `NewBernMarinaUE\Pictures`. Move the cameras under
+- **Pictures**: `-Only shots` photographs twelve viewpoints into `NewBernMarinaUE\Pictures`. Move the cameras under
   *Marina > Cameras* to choose your own.
 - **A program people can download**: *Platforms > Windows > Package Project*. It will be several gigabytes and needs a
   gaming-class PC, so it suits a kiosk or the office better than website visitors.
@@ -112,6 +116,7 @@ Please don't add the Unreal project, videos or models to the website folder. Eve
 |---|---|
 | `build_marina.ps1` | Does everything, in order |
 | `tools\export_dock_walk.py`, `tools\capture.js` | Copy the marina out of the website's dock walk |
+| `tools\lighthouse.js` | The Lighthouse power pedestal, modelled from the maker's photos and dimensions |
 | `tools\film_route.py`, `tools\film_video.py` | Plan the video's camera path, and join the frames into a video |
 | `tools\check_export.py` | Loads every exported file and checks sizes and shapes |
 | `unreal\grow_trees.py` | Grows a realistic tree using Unreal's own plant tool |

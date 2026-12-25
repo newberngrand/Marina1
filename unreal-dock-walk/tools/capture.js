@@ -1,6 +1,7 @@
 // Turns the captured dock walk into Unreal-ready pieces. Loaded by export_dock_walk.py, never by the website.
 // Meshes are written in meters, Y up (standard glTF); Unreal's importer turns that into centimeters, Z up:
 //   Unreal X = east, Unreal Y = south, Unreal Z = up, with the middle of the marina at 0,0 and the water at Z = 0.
+import { lighthouse, lighthousePlate } from './lighthouse.js';
 const FT = 0.3048, CM = 30.48;
 let E, X, T;
 const post = (path, body) => fetch(path, { method: 'POST', body });
@@ -164,10 +165,11 @@ export async function run(e, x) {
   const INST = { tree_trunk: 'Bark', tree_core: 'TreeCore', tree_leaves: 'Leaves', lamp_post: 'LampIron', lamp_glass: 'LampGlow', piling: 'Piling', piling_cap: 'PilingCap', pedestal: 'Pedestal', pedestal_light: 'DockLight',
     railroad_tie: 'RailTie', far_tree_core: 'TreeCore', far_tree_leaves: 'Leaves', far_house_walls: 'Facade_siding', far_house_roof: 'HouseRoof' };
   const ROUND = { piling: new T.CylinderGeometry(0.55, 0.58, 1, 28), piling_cap: new T.ConeGeometry(0.62, 0.9, 28).translate(0, 0.45, 0) }; // same size, smoother
+  const LH = lighthouse(T, put), MODEL = { pedestal: LH.pedestal, pedestal_light: LH.light }; jobs.push(saveCanvas('sign_lighthouse', lighthousePlate())); // the real pedestal
   const m4 = new T.Matrix4(), col = new T.Color();
   E.scene.traverse(o => {
     if (o.isInstancedMesh && INST[o.name]) {
-      if (!layout.instances[o.name]) { layout.instances[o.name] = []; if (o.instanceColor) layout.instance_colors[o.name] = []; save(o.name, put({}, ROUND[o.name] || o.geometry, INST[o.name])); }
+      if (!layout.instances[o.name]) { layout.instances[o.name] = []; if (o.instanceColor) layout.instance_colors[o.name] = []; save(o.name, MODEL[o.name] || put({}, ROUND[o.name] || o.geometry, INST[o.name])); }
       for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m4); layout.instances[o.name].push(ue(m4)); if (o.instanceColor) { o.getColorAt(i, col); layout.instance_colors[o.name].push([col.r, col.g, col.b].map(v => +v.toFixed(4))); } }
     } else if (o.isMesh && ['land', 'far_shore', 'seawall', 'fence_panels'].includes(o.name)) {
       if (o.name === 'land' || o.name === 'far_shore') save(o.name, put({}, o.geometry, (g, ny) => ny > 0.6 ? 'Grass' : 'Bulkhead'));
@@ -191,16 +193,16 @@ export async function run(e, x) {
   save('train_loco', put({}, E.locoGeometry(), 'TrainPaint'));
   const load = E.train.cars[0].children[1].geometry.clone(); load.translate(0, 11.3, 0);
   ['#5b4636', '#6e5a48', '#4d4f52', '#7a4a2f'].forEach((c, i) => save('train_hopper_' + 'abcd'[i], put(put({}, E.hopperGeometry(c), 'TrainPaint'), load, 'Ballast', '#6f6a63')));
-  layout.train_track = []; for (let y = 3580; y >= -2580; y -= 40) layout.train_track.push(point(E.railX(y), y, E.railH(y) + 0.55));
+  layout.train_track = []; for (let y = -2580; y <= 3580; y += 40) layout.train_track.push(point(E.railX(y), y, E.railH(y) + 0.55));
 
   // --- signs: slip numbers on the pedestals, dock letters on their poles, sharing one picture each ---
   const signs = async (name, items, cols, cw, ch, draw, quad) => {
     const rows = Math.ceil(items.length / cols), c = document.createElement('canvas'); c.width = cols * cw; c.height = rows * ch; const cx = c.getContext('2d'), G = { ['Sign_' + name]: group() }, o = G['Sign_' + name];
     items.forEach((it, i) => {
       const u = i % cols, v = Math.floor(i / cols); cx.save(); cx.translate(u * cw, v * ch); draw(cx, it, cw, ch); cx.restore();
-      quad(it).forEach(({ c: p, r, w, h, n }) => { // center, right vector, size, normal (feet)
+      quad(it).forEach(({ c: p, r, w, h, n, lean = 0 }) => { // center, right vector, size, normal (feet), how far the top leans back
         const V = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
-        V.forEach(([a, b]) => { o.pos.push((p[0] + r[0] * a * w / 2) * FT, (p[1] + b * h / 2) * FT, (p[2] + r[2] * a * w / 2) * FT); o.nor.push(...n); o.uv.push((u + (a + 1) / 2) / cols, (v + (1 - b) / 2) / rows); o.col.push(1, 1, 1, 1); });
+        V.forEach(([a, b]) => { o.pos.push((p[0] + r[0] * a * w / 2 - n[0] * lean * b) * FT, (p[1] + b * h / 2) * FT, (p[2] + r[2] * a * w / 2 - n[2] * lean * b) * FT); o.nor.push(...n); o.uv.push((u + (a + 1) / 2) / cols, (v + (1 - b) / 2) / rows); o.col.push(1, 1, 1, 1); });
       });
     });
     await saveCanvas('sign_' + name, c); await saveMesh('signs_' + name, G);
@@ -209,9 +211,9 @@ export async function run(e, x) {
   jobs.push(signs('slips', X.pedestals, 16, 160, 96, (c, p, w, h) => {
     c.fillStyle = byKey[p[0]].color; c.fillRect(0, 0, w, h); c.strokeStyle = '#fff'; c.lineWidth = 6; c.strokeRect(6, 6, w - 12, h - 12);
     c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = 'bold ' + (p[0].length > 3 ? 48 : 58) + 'px Arial'; c.fillText(p[0], w / 2, h / 2 + 3);
-  }, p => [1, -1].map(sd => { // a plate on the dock side and one on the slip side, under the outlet panel
-    const th = p[3], n = [Math.sin(th) * sd, 0, Math.cos(th) * sd], r = [n[2], 0, -n[0]], off = sd < 0 ? 0.54 : 0.545, h = sd < 0 ? 2.65 : 1.5;
-    return { c: [E.wx(p[1]) + n[0] * off, D + h, E.wz(p[2]) + n[2] * off], r, w: 0.95, h: 0.57, n };
+  }, p => [1, -1].map(sd => { // a plate on the back of the head (dock side) and one on the tapered body (slip side)
+    const th = p[3], n = [Math.sin(th) * sd, 0, Math.cos(th) * sd], r = [n[2], 0, -n[0]], off = sd < 0 ? 0.427 : 0.368, h = sd < 0 ? 2.62 : 1.17;
+    return { c: [E.wx(p[1]) + n[0] * off, D + h, E.wz(p[2]) + n[2] * off], r, w: sd < 0 ? 0.56 : 0.44, h: sd < 0 ? 0.336 : 0.264, n, lean: sd < 0 ? -0.005 : 0.015 };
   })));
   jobs.push(signs('letters', X.letters, 4, 256, 256, (c, t, w) => {
     c.fillStyle = '#0e2a4a'; c.fillRect(0, 0, w, w); c.strokeStyle = '#e8b648'; c.lineWidth = 12; c.strokeRect(14, 14, w - 28, w - 28);
