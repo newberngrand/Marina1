@@ -76,7 +76,9 @@ export function dufour36(T, put) {
   both(s => { add(box(1.7, 0.05, 1.4, -15.9, 1.04, s * 0.75), 'BoatTeak'); add(box(0.95, 0.05, 1.45, -13.9, 1.9, s * 0.78), 'BoatTeak'); });
   // folded swim ladder on the edge, shower box, and the oval vents on the quarters
   both(s => steel(pipe([[-16.9, 1.12, s * 0.62], [-17.6, 1.1, s * 0.62], [-17.95, 1.0, s * 0.6]], 0.045))); [-17.1, -17.45, -17.8].forEach(x => steel(rod([x, 1.13, -0.62], [x, 1.13, 0.62], 0.04)));
-  add(box(0.05, 0.42, 0.6, -12.7, 2.35, 1.55), 'BoatCanvas', '#2a2c2f');
+  add(box(0.05, 0.42, 0.5, -12.7, 2.35, 2.45), 'BoatCanvas', '#2a2c2f');
+  { // the boat's name across the back wall
+    const a = Math.atan2(0.58, 1.05), g = new T.PlaneGeometry(3.7, 3.7 / 4.555); g.rotateY(-Math.PI / 2); g.rotateZ(-a); g.translate(-12.61, 2.47, 0); add(g, 'BoatName', '#ffffff'); }
   both(s => { const c = hullAt(-12.4, Math.PI / 2 * 0.93), g = ball(0.26, 0, 0, 0, 1.25, 0.72, 0.14); g.rotateX(s * -0.1); g.translate(c[0], c[1] - 0.12, s * (c[2] + 0.0)); steel(g); });
 
   // cockpit: teak seats and sole, coaming cap line, companionway
@@ -169,7 +171,7 @@ export function dufour36(T, put) {
   both(s => { const hinge = [-7.7, deck(-7.7, 4.3) + comb(-7.7), s * 4.0]; [-5.0, -7.65, -10.25].forEach(x => { const f = bim(x), p = []; for (let i = 0; i <= 12; i++) { const q = f(i / 24); p.push([q[0], q[1] - 0.09, q[2] * s * 0.965]); } steel(pipe(p, 0.045, 3)); steel(rod(hinge, p[0], 0.045)); }); steel(rod([-5.0, 8.0, s * 3.9], [-3.9, 4.7, s * 4.05], 0.012, 6)); steel(rod([-10.25, 8.0, s * 3.9], [-10.9, 5.5, s * 4.95], 0.012, 6)); });
 
   // fenders, three to a side, and a coiled line on the rail
-  both(s => [-6.6, -0.2, 6.4].forEach(x => { const z = s * (beam(x) + 0.36), y = 1.35; add(lathe([[0.01, -1.0], [0.2, -0.95], [0.36, -0.7], [0.38, 0], [0.36, 0.7], [0.2, 0.95], [0.09, 1.05], [0.07, 1.2], [0.01, 1.2]], x, y, z), 'BoatGelcoat', '#eceeee'); both(k => add(lathe(k > 0 ? [[0.375, 0.62], [0.3, 0.85], [0.1, 1.06]] : [[0.1, -1.0], [0.3, -0.85], [0.375, -0.62]], x, y, z), 'BoatCanvas', BLUE)); add(rod([x, y + 1.15, z], [x, sheer(x) + 1.05, s * (beam(x) - 0.18)], 0.025, 6), 'BoatCanvas', '#d8d9d4'); }));
+  both(s => [-4.15, 0.6, 6.4].forEach(x => { const z = s * (beam(x) + 0.36), y = 1.35; add(lathe([[0.01, -1.0], [0.2, -0.95], [0.36, -0.7], [0.38, 0], [0.36, 0.7], [0.2, 0.95], [0.09, 1.05], [0.07, 1.2], [0.01, 1.2]], x, y, z), 'BoatGelcoat', '#eceeee'); both(k => add(lathe(k > 0 ? [[0.375, 0.62], [0.3, 0.85], [0.1, 1.06]] : [[0.1, -1.0], [0.3, -0.85], [0.375, -0.62]], x, y, z), 'BoatCanvas', BLUE)); add(rod([x, y + 1.15, z], [x, sheer(x) + 1.05, s * (beam(x) - 0.18)], 0.025, 6), 'BoatCanvas', '#d8d9d4'); }));
   { const c = edge(-5.4, 1, 1.5); for (let i = 0; i < 5; i++) { const g = new T.TorusGeometry(0.34 + i * 0.012, 0.035, 6, 24); g.scale(0.7, 1.5, 1); g.translate(c[0] + i * 0.02, c[1] - 0.35, c[2] + 0.1 + i * 0.05); add(g, 'BoatCanvas', '#cfd2d6'); } }
   return G;
 }

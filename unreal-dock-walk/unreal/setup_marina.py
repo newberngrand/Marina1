@@ -258,14 +258,19 @@ def materials(T):
     # the Dufour 36 in slip A19: blue bottom, navy boot stripe, a thin line below the deck edge and the "36 Classic" lettering
     m = Mat('M_DufourHull', shading_model=unreal.MaterialShadingModel.MSM_CLEAR_COAT); u = m.uv(); side = m.node('VertexColor')
     mark = m.tex('Mark', T['sign_dufour'], m.hlsl(F2, 'float2 q = float2((U.x + 2.0) / 1.7, (U.y - 0.28) / 1.7); return saturate(float2(C.r > 0.5 ? q.x + 0.5 : 0.5 - q.x, q.y));', U=u, C=side))
+    logo = m.tex('Logo', T['logo_a19'], m.hlsl(F2, 'float2 q = float2((U.x + 7.75) / 4.4, (U.y - 0.86) / 2.07); return saturate(float2(C.r > 0.5 ? q.x + 0.5 : 0.5 - q.x, q.y));', U=u, C=side))   # the owner's logo, near the stern
     m.out(BASE_COLOR=m.hlsl(F3, '''
 float z = P.z / 30.48; float3 white = 0.84, navy = float3(0.012, 0.03, 0.14);
 if (z < 0.1) return float3(0.012, 0.10, 0.30);
 if (z > 0.24 && z < 0.55) return navy;
 float a = abs(U.x + 2.0), line_ = step(abs(U.y - 0.72), 0.024) * step(-9.0, U.x) * step(U.x, 16.4) * step(1.15, a);
 float ink = (1 - Mk.r) * step(a, 0.84) * step(0.29, U.y) * step(U.y, 1.97);
-return lerp(white, navy, saturate(max(line_, ink)));''', P=m.wpos(), U=u, Mk=(mark, 'RGB')), ROUGHNESS=0.25, SPECULAR=0.5, CUSTOM_DATA0=0.9, CUSTOM_DATA1=0.05)
+float art = smoothstep(0.35, 0.65, 1 - sqrt(Lg.r)) * step(abs(U.x + 7.75), 2.2) * step(0.86, U.y) * step(U.y, 2.93);
+return lerp(lerp(white, navy, saturate(max(line_, ink))), float3(0.014, 0.078, 0.35), art);''', P=m.wpos(), U=u, Lg=(logo, 'RGB'), Mk=(mark, 'RGB')), ROUGHNESS=0.25, SPECULAR=0.5, CUSTOM_DATA0=0.9, CUSTOM_DATA1=0.05)
     m.bob(); M['DufourHull'] = m.done()
+    m = Mat('M_BoatName', blend_mode=unreal.BlendMode.BLEND_MASKED); x = m.tex('Name', T['name_a19'], m.uv())
+    m.out(BASE_COLOR=m.hlsl(F3, 'return X * 0 + float3(0.014, 0.078, 0.35);', X=(x, 'RGB')), OPACITY_MASK=m.hlsl(F1, 'return 1 - sqrt(X.r);', X=(x, 'RGB')), ROUGHNESS=0.35)
+    m.bob(); M['BoatName'] = m.done()
     m = Mat('M_ClearVinyl', blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, translucency_lighting_mode=unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     m.out(BASE_COLOR=m.hlsl(F3, 'return float3(0.75, 0.8, 0.82);'), ROUGHNESS=0.08, SPECULAR=0.6, OPACITY=0.22)
     m.bob(); M['ClearVinyl'] = m.done()
@@ -565,6 +570,9 @@ def cameras():  # viewpoints for stills; the -MarinaShots option photographs eac
     b = LAY['instances']['boat_dufour_36'][0]; fore = 2 * math.atan2(b[5], b[6])   # the Dufour: from the dock, over its stern, and from its cockpit rail
     for name, a, far, h, look, fov in (('14_dufour_bow', 0.4, 1000, 330, 170, 62), ('15_dufour_stern', math.pi - 0.38, 1080, 430, 150, 58), ('16_dufour_cockpit', math.pi - 0.3, 720, 330, 190, 55)):
         views.append((name, (b[0] + far * math.cos(fore + a), b[1] + far * math.sin(fore + a), h), (math.degrees(math.atan2(look - h, far)), math.degrees(fore + a) + 180), fov))
+    spot = lambda x, y, z: (b[0] + x * math.cos(fore) - y * math.sin(fore), b[1] + x * math.sin(fore) + y * math.cos(fore), z)   # cm ahead of and to the right of the middle of the boat
+    for name, eye, look, fov in (('17_dufour_logo', spot(-300, 560, 150), spot(-225, 175, 60), 48), ('18_dufour_logo_port', spot(-270, -440, 130), spot(-225, -175, 60), 70), ('19_dufour_name', spot(-900, 30, 230), spot(-385, 0, 80), 45)):
+        views.append((name, eye, (math.degrees(math.atan2(look[2] - eye[2], math.dist(look[:2], eye[:2]))), math.degrees(math.atan2(look[1] - eye[1], look[0] - eye[0]))), fov))
     for name, loc, (pitch, yaw), fov in views:
         a = spawn(unreal.CameraActor, name, 'Cameras', loc, (pitch, yaw, 0)); c = a.camera_component; c.set_editor_property('field_of_view', fov); c.set_editor_property('constrain_aspect_ratio', False)
         a.set_editor_property('tags', ['Shot', name])

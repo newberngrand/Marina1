@@ -125,6 +125,7 @@ def main():
         for f in os.listdir(os.path.join(SITE, d)):
             shutil.copy2(os.path.join(SITE, d, f), tex)
     shutil.copy2(os.path.join(SITE, 'images', 'sky-env-1k.hdr'), tex)
+    import logos; logos.make(os.path.dirname(OUT), tex)
     pf = [os.environ.get('ProgramFiles(x86)', ''), os.environ.get('ProgramFiles', ''), os.environ.get('LOCALAPPDATA', '')]
     exe = next((p for sub in (r'Microsoft\Edge\Application\msedge.exe', r'Google\Chrome\Application\chrome.exe') for r in pf for p in [os.path.join(r, sub)] if os.path.exists(p)), None)
     if not exe: sys.exit('Microsoft Edge or Google Chrome is needed for the export.')
