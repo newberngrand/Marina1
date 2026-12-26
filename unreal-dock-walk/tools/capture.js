@@ -4,6 +4,7 @@
 import { lighthouse, lighthousePlate } from './lighthouse.js';
 import { gull, HEAD } from './gull.js';
 import { urinal } from './urinal.js';
+import { dufour36, dufourMark } from './dufour36.js';
 const FT = 0.3048, CM = 30.48;
 let E, X, T;
 const post = (path, body) => fetch(path, { method: 'POST', body });
@@ -179,6 +180,11 @@ export async function run(e, x) {
     }
   });
 
+  // --- the Dufour 36 Classic takes the place of the made-up boat in slip A19, bow in like the others ---
+  const berth = X.boats.findIndex(b => b.slip === 'A19'), old = X.boats.splice(berth, 1)[0];
+  save('boat_dufour_36', dufour36(T, put)); jobs.push(saveCanvas('sign_dufour', dufourMark()));
+  layout.instances.boat_dufour_36 = [at(E.wx(old.c[0]), 0, E.wz(old.c[1]), old.yaw)];
+
   // --- boats: a small fleet of designs, reused and slightly resized for every slip ---
   const kinds = {}, white = h => new T.Color(h).getHSL({}).l > 0.5, hullHex = b => b.parts[0].userData.hex; layout.boats = [];
   X.boats.forEach(b => { const k = (b.sail ? 'sail' : 'motor') + '_' + String(Math.round(b.len / 6) * 6).padStart(2, '0') + 'ft' + (white(hullHex(b)) ? '' : '_navy'); (kinds[k] || (kinds[k] = [])).push(b); });
@@ -188,6 +194,8 @@ export async function run(e, x) {
     reps.forEach((r, i) => { const g = {}; r.parts.forEach(p => put(g, p, boatMat)); r.mesh = 'boat_' + k + '_' + 'abc'[i]; save(r.mesh, g); layout.instances[r.mesh] = []; });
     list.forEach((b, i) => { const r = b.mesh ? b : reps[i % reps.length], s = b.len / r.len; const t = at(E.wx(b.c[0]), 0, E.wz(b.c[1]), b.yaw, s, s, b.beam / r.beam); layout.instances[r.mesh].push(t); layout.boats.push({ slip: b.slip, mesh: r.mesh, length_ft: +b.len.toFixed(1), beam_ft: +b.beam.toFixed(1), sail: b.sail }); });
   });
+
+  layout.boats.push({ slip: 'A19', mesh: 'boat_dufour_36', length_ft: 36.3, beam_ft: 12.3, sail: true }); X.boats.push(old);
 
   // --- cars, train ---
   save('car', carGroups()); layout.instances.car = []; layout.instance_colors.car = [];

@@ -252,9 +252,23 @@ def materials(T):
         ('BoatGelcoat', True, 'return C * 0.88;', 0.35, 0), ('BoatTeak', False, 'float3 q = P / 5.0; return float3(0.33, 0.22, 0.13) * (frac(dot(q, normalize(Side))) < 0.08 ? 0.15 : 1.0);', 0.6, 0),
         ('BoatCanvas', False, 'return C * 1.7;', 0.92, 0), ('Stainless', False, 'return float3(0.72, 0.73, 0.75);', 0.16, 1), ('BoatGlass', False, 'return float3(0.008, 0.011, 0.014);', 0.03, 0)]:
         m = Mat('M_' + name, **(dict(shading_model=unreal.MaterialShadingModel.MSM_CLEAR_COAT) if cc else {}))
-        m.out(BASE_COLOR=m.hlsl(F3, base, C=m.vc(), P=m.wpos(), Side=m.axis(0, 1, 0)), ROUGHNESS=rough, METALLIC=metal, SPECULAR=1.0 if name == 'BoatGlass' else 0.5)
+        m.out(BASE_COLOR=m.hlsl(F3, base, C=m.vc(), P=m.wpos(), Side=m.axis(0, 1, 0)), ROUGHNESS=rough, METALLIC=metal, SPECULAR={'BoatGlass': 1.0, 'BoatCanvas': 0.12}.get(name, 0.5))
         if cc: m.out(CUSTOM_DATA0=0.9, CUSTOM_DATA1=0.05)
         m.bob(); M[name] = m.done()
+    # the Dufour 36 in slip A19: blue bottom, navy boot stripe, a thin line below the deck edge and the "36 Classic" lettering
+    m = Mat('M_DufourHull', shading_model=unreal.MaterialShadingModel.MSM_CLEAR_COAT); u = m.uv(); side = m.node('VertexColor')
+    mark = m.tex('Mark', T['sign_dufour'], m.hlsl(F2, 'float2 q = float2((U.x + 2.0) / 1.7, (U.y - 0.28) / 1.7); return saturate(float2(C.r > 0.5 ? q.x + 0.5 : 0.5 - q.x, q.y));', U=u, C=side))
+    m.out(BASE_COLOR=m.hlsl(F3, '''
+float z = P.z / 30.48; float3 white = 0.84, navy = float3(0.012, 0.03, 0.14);
+if (z < 0.1) return float3(0.012, 0.10, 0.30);
+if (z > 0.24 && z < 0.55) return navy;
+float a = abs(U.x + 2.0), line_ = step(abs(U.y - 0.72), 0.024) * step(-9.0, U.x) * step(U.x, 16.4) * step(1.15, a);
+float ink = (1 - Mk.r) * step(a, 0.84) * step(0.29, U.y) * step(U.y, 1.97);
+return lerp(white, navy, saturate(max(line_, ink)));''', P=m.wpos(), U=u, Mk=(mark, 'RGB')), ROUGHNESS=0.25, SPECULAR=0.5, CUSTOM_DATA0=0.9, CUSTOM_DATA1=0.05)
+    m.bob(); M['DufourHull'] = m.done()
+    m = Mat('M_ClearVinyl', blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, translucency_lighting_mode=unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    m.out(BASE_COLOR=m.hlsl(F3, 'return float3(0.75, 0.8, 0.82);'), ROUGHNESS=0.08, SPECULAR=0.6, OPACITY=0.22)
+    m.bob(); M['ClearVinyl'] = m.done()
 
     # -- seagulls: the wings are modelled flat, and this bends them; each bird sets its own rate, phase and how hard it flaps
     m = Mat('M_Gull', tangent_space_normal=False, shading_model=unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
@@ -358,7 +372,7 @@ def dress(mesh, name, M):
 
 
 SOLID = {'dock_walkable', 'gangways', 'land', 'far_shore', 'fence_panels', 'pedestal', 'piling', 'riverwalk', 'streets', 'gazebo', 'trestle', 'road_bridge', 'lamp_post', 'car', 'urinal'}
-FLAT = {'land', 'far_shore', 'riverwalk', 'streets', 'dock_walkable', 'signs_slips', 'signs_letters', 'seawall', 'piling', 'piling_cap', 'lamp_post', 'lamp_glass', 'pedestal_light', 'railroad_tie', 'gull_fly', 'gull_stand', 'gull_head'}   # few triangles: Nanite would not help
+FLAT = {'land', 'far_shore', 'riverwalk', 'streets', 'dock_walkable', 'signs_slips', 'signs_letters', 'seawall', 'piling', 'piling_cap', 'lamp_post', 'lamp_glass', 'pedestal_light', 'railroad_tie', 'gull_fly', 'gull_stand', 'gull_head', 'boat_dufour_36'}   # few triangles: Nanite would not help (and the Dufour has see-through windows)
 FOLDERS = [('boat_', 'Boats'), ('tree_', 'Trees'), ('far_', 'Distance'), ('walls_', 'Downtown'), ('roofs_', 'Downtown'), ('building', 'Downtown'), ('steeples', 'Downtown'), ('car', 'Downtown'), ('streets', 'Downtown'),
            ('rail', 'Railroad'), ('trestle', 'Railroad'), ('land', 'Ground'), ('riverwalk', 'Ground'), ('seawall', 'Ground'), ('fence', 'Ground'), ('lamp', 'Ground'), ('gazebo', 'Ground'), ('pool', 'Ground')]
 folder_of = lambda n: next((f for p, f in FOLDERS if n.startswith(p)), 'Docks')
@@ -548,6 +562,9 @@ def cameras():  # viewpoints for stills; the -MarinaShots option photographs eac
     u = LAY['instances']['urinal'][0]; turn = 2 * math.atan2(u[5], u[6]) + math.pi / 2   # its front
     for name, a, far, h, fov in (('12_urinal', turn - 0.6, 210, 125, 50), ('13_urinal_dock', turn - 1.1, 520, 165, 60)):
         views.append((name, (u[0] + far * math.cos(a), u[1] + far * math.sin(a), u[2] + h), (math.degrees(math.atan2(92 - h, far)), math.degrees(a) + 180), fov))
+    b = LAY['instances']['boat_dufour_36'][0]; fore = 2 * math.atan2(b[5], b[6])   # the Dufour: from the dock, over its stern, and from its cockpit rail
+    for name, a, far, h, look, fov in (('14_dufour_bow', 0.4, 1000, 330, 170, 62), ('15_dufour_stern', math.pi - 0.38, 1080, 430, 150, 58), ('16_dufour_cockpit', math.pi - 0.3, 720, 330, 190, 55)):
+        views.append((name, (b[0] + far * math.cos(fore + a), b[1] + far * math.sin(fore + a), h), (math.degrees(math.atan2(look - h, far)), math.degrees(fore + a) + 180), fov))
     for name, loc, (pitch, yaw), fov in views:
         a = spawn(unreal.CameraActor, name, 'Cameras', loc, (pitch, yaw, 0)); c = a.camera_component; c.set_editor_property('field_of_view', fov); c.set_editor_property('constrain_aspect_ratio', False)
         a.set_editor_property('tags', ['Shot', name])
