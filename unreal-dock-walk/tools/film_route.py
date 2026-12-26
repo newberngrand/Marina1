@@ -21,6 +21,9 @@ def engine(y):  # how far along the track the engine is when it passes this far 
 def bridge(y, z=560): d = next((a, b) for a, b in zip(TRACK, TRACK[1:]) if a[1] <= y <= b[1]); return (d[0][0] + (d[1][0] - d[0][0]) * (y - d[0][1]) / (d[1][1] - d[0][1]), y, z)
 E = LAY['docks'][0]['outline']; E = ((E[1][0] + E[2][0]) / 2, (E[1][1] + E[2][1]) / 2, E[1][2])   # river end of A Dock
 
+U = LAY['instances']['urinal'][0]; UA = 2 * math.atan2(U[5], U[6]) + math.pi / 2   # the urinal at slip A30, and the way it faces
+def by_urinal(far, turn, z): return (U[0] + far * math.cos(UA + turn), U[1] + far * math.sin(UA + turn), z)
+
 # gulls that fly along with the camera: position and how hard they flap at a time in seconds
 def flock(x, y, z, side, ahead, up, k):
     ease = lambda t, a, b: max(0, min(1, (t - a) / (b - a))) ** 2 * (3 - 2 * max(0, min(1, (t - a) / (b - a))))
@@ -37,7 +40,8 @@ SHOTS = {
     ('3_gulls', 50, 0.8, engine(11200), [flock(-7500, 15500, 520, 0, 0, 0, 0), flock(-7500, 15500, 520, -190, -260, 45, 0.7), flock(-7500, 15500, 520, -330, 190, 25, 1.3)],
                         [(0, (-7170, 15730, 505), (-7680, 15440, 545)), (9, (-7180, 24790, 520), (-7690, 24450, 548))]),
     ('4_perch', 38, 1.0, engine(8300), [], [(0, (E[0] + 215, E[1] + 60, 88), (E[0] - 10, E[1] - 55, 96)), (8, (E[0] + 165, E[1] + 105, 84), (E[0] - 14, E[1] - 58, 98))]),
-    ('5_train', 55, 1.0, engine(9000), [], [(0, (bridge(15500)[0] - 3600, 15000, 260), bridge(12500)), (9, (bridge(17500)[0] - 3300, 17500, 330), bridge(18200))]),
+    ('4b_urinal', 50, 1.0, engine(9500), [], [(0, by_urinal(560, -1.15, 215), by_urinal(20, 0, 150)), (7, by_urinal(215, -0.55, 175), by_urinal(20, 0, 142))]),
+    ('5_train', 52, 1.0, engine(9300), [], [(0, (bridge(15500)[0] - 2300, 15200, 330), bridge(11000, 540)), (9, (bridge(17000)[0] - 2100, 17000, 400), bridge(20600, 560))]),
     ('6_reveal', 72, 1.5, engine(4000), [], [(0, on(L - 900, 330), on(1000, 330)), (3, on(L + 900, 520), on(0, 420)), (11, on(L + 9500, 3400), (-6500, -1500, 300))]),
   ],
   'dusk': [('7_dusk', 72, 1.0, engine(-20000), [], [(0, on(900, 175), on(7000, 185)), (8, on(4300, 185), on(11000, 260))]),
