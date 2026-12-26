@@ -3,6 +3,7 @@
 //   Unreal X = east, Unreal Y = south, Unreal Z = up, with the middle of the marina at 0,0 and the water at Z = 0.
 import { lighthouse, lighthousePlate } from './lighthouse.js';
 import { gull, HEAD } from './gull.js';
+import { urinal } from './urinal.js';
 const FT = 0.3048, CM = 30.48;
 let E, X, T;
 const post = (path, body) => fetch(path, { method: 'POST', body });
@@ -220,6 +221,10 @@ export async function run(e, x) {
     c.fillStyle = '#0e2a4a'; c.fillRect(0, 0, w, w); c.strokeStyle = '#e8b648'; c.lineWidth = 12; c.strokeRect(14, 14, w - 28, w - 28);
     c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = 'bold 150px Arial'; c.fillText(t[0], w / 2, w / 2 + 8);
   }, t => { const b = t[3] ? E.LAND_H : D; return [1, -1].map(sd => ({ c: [E.wx(t[1]), b + 7.6, E.wz(t[2]) + sd * 0.2], r: [sd, 0, 0], w: 2.6, h: 2.6, n: [0, 0, sd] })); }));
+
+  // --- the urinal at slip A30: on the dock with its back to the slip, about a foot and a half in from the edge ---
+  const a30 = byKey.A30, ix = a30.edge[0] - a30.c[0], iy = a30.edge[1] - a30.c[1], il = Math.hypot(ix, iy), px = a30.edge[0] + ix / il * 1.5, py = a30.edge[1] + iy / il * 1.5;
+  save('urinal', urinal(T, put)); layout.instances.urinal = [at(E.wx(px), D, E.wz(py), Math.atan2(E.wx(px) - E.wx(a30.c[0]), E.wz(py) - E.wz(a30.c[1])))];
 
   // --- seagulls ---
   const bird = gull(T, put); save('gull_fly', bird.fly); save('gull_stand', bird.stand); save('gull_head', bird.head); layout.gull_head = [HEAD[0], 0, HEAD[1]];

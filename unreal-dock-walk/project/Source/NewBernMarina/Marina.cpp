@@ -191,7 +191,8 @@ void AMarinaTrain::MakeUp()
 		USpotLightComponent* Lamp = NewObject<USpotLightComponent>(this, NAME_None, RF_Transient);
 		Lamp->SetMobility(EComponentMobility::Movable);
 		Lamp->SetupAttachment(Units[0]);
-		Lamp->SetRelativeLocationAndRotation(FVector(880.f, 0.f, 320.f), FRotator(-3.f, 0.f, 0.f));
+		Lamp->SetUsingAbsoluteScale(true);
+		Lamp->SetRelativeTransform(FTransform(FRotator(-3.f, 0.f, 0.f), FVector(880.f, 0.f, 400.f)).GetRelativeTransform(LocoFit));
 		Lamp->SetIntensityUnits(ELightUnits::Candelas);
 		Lamp->SetIntensity(20000.f);
 		Lamp->SetAttenuationRadius(12000.f);
@@ -231,7 +232,7 @@ void AMarinaTrain::Tick(float Dt)
 		const float Mid = i == 0 ? Head : Head - LocoGap - CarGap * (i - 1), Half = i == 0 ? 579.f : 457.f;
 		FVector Front, Back; const bool bOn = PointAt(Mid + Half, Front) && PointAt(Mid - Half, Back);
 		Units[i]->SetVisibility(bOn, true);
-		if (bOn) Units[i]->SetWorldLocationAndRotation((Front + Back) * 0.5f, (Front - Back).Rotation());
+		if (bOn) Units[i]->SetWorldTransform((i == 0 ? LocoFit : FTransform::Identity) * FTransform((Front - Back).Rotation(), (Front + Back) * 0.5f));
 	}
 	const int32 Second = FMath::FloorToInt(GetWorld()->GetTimeSeconds());
 	if (GetWorld()->IsGameWorld() && Second / 10 != LastLog) { LastLog = Second / 10; UE_LOG(LogMarina, Display, TEXT("TRAIN t=%d engine at %s"), Second, *Units[0]->GetComponentLocation().ToCompactString()); }

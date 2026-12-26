@@ -76,6 +76,7 @@ public:
 	virtual bool ShouldTickIfViewportsOnly() const override { return true; }
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") TObjectPtr<UStaticMesh> Loco;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") FTransform LocoFit;      // turns and sizes an engine model from elsewhere so its cab leads
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") TArray<TObjectPtr<UStaticMesh>> Cars;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") TArray<FVector> Track;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Marina") int32 NumCars = 24;

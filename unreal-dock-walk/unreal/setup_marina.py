@@ -11,8 +11,11 @@ import unreal
 TIME_OF_DAY = os.environ.get('MARINA_TIME', 'golden')      # 'golden' (late sun), 'afternoon' (as on the website) or 'dusk'
 
 # Better models from Fab: put the model's path here (right-click it > Copy Reference, keep what is between the quotes).
-# 'fit' stretches it to the same size as the one it replaces; 'turn' spins it if it faces the wrong way (degrees).
+# 'fit' scales it to the same length as the one it replaces; 'size' gives its length, width and height in cm instead;
+# 'turn' spins it if it faces the wrong way (degrees). If a model is missing, the simple one is used.
 SWAP = {
+    # the photo-scanned six-axle diesel, brought to the real engine's proportions (it comes 30 m long and 9 m tall)
+    'train_loco': {'mesh': '/Game/PhotoScan_Train_10/Meshes/Train_10/SM_Train_10.SM_Train_10', 'turn': 180, 'size': (1980, 318, 472)},
     # 'boat_sail_36ft_a':  {'mesh': '/Game/Fab/Sailboat/SM_Sailboat.SM_Sailboat', 'turn': 0},
     # 'boat_motor_36ft_a': {'mesh': '/Game/Fab/Yacht/SM_Yacht.SM_Yacht', 'turn': 90},
     # 'car':               {'mesh': '/Game/Fab/Car/SM_Car.SM_Car', 'turn': 0},
@@ -228,7 +231,7 @@ def materials(T):
     plain = m.done(); M['Painted'] = plain
     for k, r, metal, tint, worn in [('Rubber', 0.75, 0, (1, 1, 1), 0.2), ('Aluminum', 0.34, 1, (1.05, 1.05, 1.05), 0.12), ('SteelPainted', 0.5, 0, (1, 1, 1), 0.2), ('FenceIron', 0.42, 0, (1, 1, 1), 0.1),
                               ('RailSteel', 0.4, 1, (1.6, 1.5, 1.4), 0.3), ('Pedestal', 0.38, 0, (1, 1, 1), 0.06), ('TrainPaint', 0.5, 0, (1, 1, 1), 0.35), ('DockFrame', 0.9, 0, (0.6, 0.57, 0.52), 0.4),
-                              ('CarTail', 0.15, 0, (1, 1, 1), 0)]:
+                              ('CarTail', 0.15, 0, (1, 1, 1), 0), ('China', 0.12, 0, (0.94, 0.94, 0.94), 0.02), ('Chrome', 0.12, 1, (0.78, 0.79, 0.8), 0.02)]:
         M[k] = variant('MI_' + k, plain, dict(Rough=r, Metallic=metal, Worn=worn), dict(Tint=tint))
     for k, c, r, metal in [('Piling', (0.06, 0.066, 0.074), 0.5, 0.4), ('PilingCap', (0.012, 0.012, 0.013), 0.45, 0), ('LampIron', (0.014, 0.016, 0.018), 0.4, 0.5), ('RailTie', (0.065, 0.045, 0.03), 0.95, 0), ('Bark', (0.09, 0.055, 0.035), 0.95, 0)]:
         M[k] = variant('MI_' + k, plain, dict(Rough=r, Metallic=metal, Worn=0.35), dict(Tint=c))
@@ -354,7 +357,7 @@ def dress(mesh, name, M):
         else: warn('no material for', name, slot)
 
 
-SOLID = {'dock_walkable', 'gangways', 'land', 'far_shore', 'fence_panels', 'pedestal', 'piling', 'riverwalk', 'streets', 'gazebo', 'trestle', 'road_bridge', 'lamp_post', 'car'}
+SOLID = {'dock_walkable', 'gangways', 'land', 'far_shore', 'fence_panels', 'pedestal', 'piling', 'riverwalk', 'streets', 'gazebo', 'trestle', 'road_bridge', 'lamp_post', 'car', 'urinal'}
 FLAT = {'land', 'far_shore', 'riverwalk', 'streets', 'dock_walkable', 'signs_slips', 'signs_letters', 'seawall', 'piling', 'piling_cap', 'lamp_post', 'lamp_glass', 'pedestal_light', 'railroad_tie', 'gull_fly', 'gull_stand', 'gull_head'}   # few triangles: Nanite would not help
 FOLDERS = [('boat_', 'Boats'), ('tree_', 'Trees'), ('far_', 'Distance'), ('walls_', 'Downtown'), ('roofs_', 'Downtown'), ('building', 'Downtown'), ('steeples', 'Downtown'), ('car', 'Downtown'), ('streets', 'Downtown'),
            ('rail', 'Railroad'), ('trestle', 'Railroad'), ('land', 'Ground'), ('riverwalk', 'Ground'), ('seawall', 'Ground'), ('fence', 'Ground'), ('lamp', 'Ground'), ('gazebo', 'Ground'), ('pool', 'Ground')]
@@ -401,8 +404,9 @@ def swap_for(name, mesh):
     a, b = mesh.get_bounding_box(), new.get_bounding_box(); turn = s.get('turn', 0); q = round(turn / 90) % 2
     size = lambda x: [x.max.x - x.min.x, x.max.y - x.min.y, x.max.z - x.min.z]
     k = max(size(a)[0:2]) / max(1, max(size(b)[0:2])) if s.get('fit', True) else 1
-    t = unreal.Transform(); t.rotation = unreal.Rotator(yaw=turn).quaternion(); t.scale3d = unreal.Vector(k, k, k); t.translation = unreal.Vector(0, 0, s.get('lift', 0))
-    log('SWAP', name, '->', s['mesh'], 'scale %.2f' % k); return new, t
+    k = [w / o for w, o in zip(s['size'], size(b))] if 'size' in s else [k] * 3
+    t = unreal.Transform(); t.rotation = unreal.Rotator(yaw=turn).quaternion(); t.scale3d = unreal.Vector(*k); t.translation = unreal.Vector(0, 0, s.get('lift', 0) - (b.min.z * k[2] if 'size' in s else 0))
+    log('SWAP', name, '->', s['mesh'], 'scale %.2f %.2f %.2f' % tuple(k)); return new, t
 
 
 def grown_trees():
@@ -495,7 +499,9 @@ def build(meshes, M):
         except Exception: pass
     lights(L)
     t = spawn(unreal.MarinaTrain, 'Freight Train', 'Railroad')
-    t.set_editor_property('loco', meshes['train_loco']); t.set_editor_property('cars', [meshes['train_hopper_' + k] for k in 'abcd']); t.set_editor_property('track', [unreal.Vector(*p) for p in LAY['train_track']])
+    loco, fit = swap_for('train_loco', meshes['train_loco']); t.set_editor_property('loco', loco)
+    if fit: t.set_editor_property('loco_fit', fit)
+    t.set_editor_property('cars', [meshes['train_hopper_' + k] for k in 'abcd']); t.set_editor_property('track', [unreal.Vector(*p) for p in LAY['train_track']])
     gulls(meshes)
     i = spawn(unreal.MarinaInfo, 'Slip Names', 'Docks'); i.set_editor_property('slip_keys', [s['key'] for s in LAY['slips']]); i.set_editor_property('slip_spots', [unreal.Vector(*s['stand']) for s in LAY['slips']])
     s = LAY['start']; p = s['at']; spawn(unreal.PlayerStart, 'Start (head of C Dock)', 'Docks', (p[0], p[1], p[2] + 95), (0, start_dock()[0], 0))
@@ -539,6 +545,9 @@ def cameras():  # viewpoints for stills; the -MarinaShots option photographs eac
     q = LAY['instances']['pedestal'][60]; turn = 2 * math.atan2(q[5], q[6])
     for name, a in (('10_pedestal', turn + math.radians(35)), ('11_pedestal_dock', turn - math.radians(35))):
         views.append((name, (q[0] + 185 * math.cos(a), q[1] + 185 * math.sin(a), q[2] + 115), (-17, math.degrees(a) + 180), 55))
+    u = LAY['instances']['urinal'][0]; turn = 2 * math.atan2(u[5], u[6]) + math.pi / 2   # its front
+    for name, a, far, h, fov in (('12_urinal', turn - 0.6, 210, 125, 50), ('13_urinal_dock', turn - 1.1, 520, 165, 60)):
+        views.append((name, (u[0] + far * math.cos(a), u[1] + far * math.sin(a), u[2] + h), (math.degrees(math.atan2(92 - h, far)), math.degrees(a) + 180), fov))
     for name, loc, (pitch, yaw), fov in views:
         a = spawn(unreal.CameraActor, name, 'Cameras', loc, (pitch, yaw, 0)); c = a.camera_component; c.set_editor_property('field_of_view', fov); c.set_editor_property('constrain_aspect_ratio', False)
         a.set_editor_property('tags', ['Shot', name])

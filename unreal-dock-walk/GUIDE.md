@@ -29,6 +29,11 @@ The freight train rolls onto the bridge just as you press Play, to your right as
 a minute and a half to cross, and comes back about a minute after that. It only shows
 while you are playing. To change it, click *Freight Train* in the Outliner: `Speed`, `Num Cars` and `Rest Seconds`.
 
+The engine is the *PhotoScan Train 10* model from your Content folder (the `train_loco` line in `SWAP`, see below). Keep that
+folder in the project; without it the train goes back to the simple engine.
+
+The Zurn urinal stands on A Dock at slip A30, on a small tiled panel. In the editor, click *urinal* in the Outliner to find it.
+
 Ring-billed gulls circle over the river and the docks, stand on the boards and the pedestals, and rest on the water. They
 also show only while playing. Click *Seagulls* in the Outliner to move them: `Circles` holds one point for each flying gull,
 `Perches` one spot for each standing or floating gull.
@@ -121,6 +126,7 @@ Please don't add the Unreal project, videos or models to the website folder. Eve
 | `build_marina.ps1` | Does everything, in order |
 | `tools\export_dock_walk.py`, `tools\capture.js` | Copy the marina out of the website's dock walk |
 | `tools\lighthouse.js` | The Lighthouse power pedestal, modelled from the maker's photos and dimensions |
+| `tools\urinal.js` | The Zurn wall urinal at slip A30, modelled from the catalog photo and sizes |
 | `tools\gull.js` | The ring-billed gull, built feather by feather, flying and standing |
 | `tools\film_route.py`, `tools\film_video.py` | Plan the video's camera path, the train's timing and the gulls that fly along, and join the frames into a video |
 | `tools\check_export.py` | Loads every exported file and checks sizes and shapes |
