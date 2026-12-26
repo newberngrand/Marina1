@@ -5,9 +5,11 @@ import { lighthouse, lighthousePlate } from './lighthouse.js';
 import { gull, HEAD } from './gull.js';
 import { urinal } from './urinal.js';
 import { dufour36, dufourMark } from './dufour36.js';
+import { hunter49, hunterMarks, dockCleats, flag } from './hunter49.js';
 const FT = 0.3048, CM = 30.48;
 let E, X, T;
-const post = (path, body) => fetch(path, { method: 'POST', body });
+let last = Promise.resolve(); // files go one at a time: the browser drops some if many large ones are sent together
+const post = (path, body) => last = last.catch(() => {}).then(async () => { for (let n = 1; ; n++) try { const r = await fetch(path, { method: 'POST', body }); if (!r.ok) throw new Error(path + ': ' + r.status); return r; } catch (e) { if (n === 3) throw e; await new Promise(r => setTimeout(r, 400 * n)); } });
 const lin = hex => { const c = new T.Color(hex); return [c.r, c.g, c.b]; };
 
 // ---------- glTF writer: { name, prims: [{ mat, pos, nor, uv, col }] } ----------
@@ -185,6 +187,14 @@ export async function run(e, x) {
   save('boat_dufour_36', dufour36(T, put)); jobs.push(saveCanvas('sign_dufour', dufourMark()));
   layout.instances.boat_dufour_36 = [at(E.wx(old.c[0]), 0, E.wz(old.c[1]), old.yaw)];
 
+  // --- the Hunter 49 in slip A40, stern to: 3 ft off the dock, bow toward the river, tied to the dock and the pilings at the finger ends ---
+  // (a40 is the slip; out points from the dock to the river. In the boat's own feet the dock edge is 27.5 ft behind her middle.)
+  const a40 = E.slips.find(s => s.key === 'A40'), taken = X.boats.findIndex(b => b.slip === 'A40'); if (taken >= 0) X.boats.splice(taken, 1);
+  const ol = Math.hypot(a40.c[0] - a40.edge[0], a40.c[1] - a40.edge[1]), out = [(a40.c[0] - a40.edge[0]) / ol, (a40.c[1] - a40.edge[1]) / ol], mid = [a40.edge[0] + out[0] * 27.5 / E.S, a40.edge[1] + out[1] * 27.5 / E.S], yaw40 = Math.atan2(-out[1], out[0]);
+  const ped = X.pedestals.find(p => p[0] === 'A40'), px40 = (ped[1] - mid[0]) * E.S, py40 = (ped[2] - mid[1]) * E.S, DOCK = { edge: -27.5, y: D, cleatX: -28.6, cleatZ: 7, pileX: 10.8, pileZ: 14.15, power: [px40 * out[0] + py40 * out[1], -px40 * out[1] + py40 * out[0]] };
+  save('boat_hunter_49', hunter49(T, put, DOCK)); save('dock_cleats_a40', dockCleats(T, put, DOCK)); jobs.push(saveCanvas('sign_hunter', hunterMarks()), saveCanvas('sign_flag', flag()));
+  layout.instances.boat_hunter_49 = layout.instances.dock_cleats_a40 = [at(E.wx(mid[0]), 0, E.wz(mid[1]), yaw40)]; layout.hunter_power = DOCK.power;
+
   // --- boats: a small fleet of designs, reused and slightly resized for every slip ---
   const kinds = {}, white = h => new T.Color(h).getHSL({}).l > 0.5, hullHex = b => b.parts[0].userData.hex; layout.boats = [];
   X.boats.forEach(b => { const k = (b.sail ? 'sail' : 'motor') + '_' + String(Math.round(b.len / 6) * 6).padStart(2, '0') + 'ft' + (white(hullHex(b)) ? '' : '_navy'); (kinds[k] || (kinds[k] = [])).push(b); });
@@ -195,7 +205,7 @@ export async function run(e, x) {
     list.forEach((b, i) => { const r = b.mesh ? b : reps[i % reps.length], s = b.len / r.len; const t = at(E.wx(b.c[0]), 0, E.wz(b.c[1]), b.yaw, s, s, b.beam / r.beam); layout.instances[r.mesh].push(t); layout.boats.push({ slip: b.slip, mesh: r.mesh, length_ft: +b.len.toFixed(1), beam_ft: +b.beam.toFixed(1), sail: b.sail }); });
   });
 
-  layout.boats.push({ slip: 'A19', mesh: 'boat_dufour_36', length_ft: 36.3, beam_ft: 12.3, sail: true }); X.boats.push(old);
+  layout.boats.push({ slip: 'A19', mesh: 'boat_dufour_36', length_ft: 36.3, beam_ft: 12.3, sail: true }, { slip: 'A40', mesh: 'boat_hunter_49', length_ft: 49.9, beam_ft: 14.8, sail: true }); X.boats.push(old, old);
 
   // --- cars, train ---
   save('car', carGroups()); layout.instances.car = []; layout.instance_colors.car = [];

@@ -250,7 +250,7 @@ def materials(T):
     for name, cc, base, rough, metal in [
         ('BoatHull', True, 'float l = dot(C, float3(0.3, 0.59, 0.11)); float3 st = l < 0.25 ? 0.8 : float3(0.012, 0.035, 0.1); float z = P.z / 30.48; float3 c = lerp(st, C * 0.86, step(0.42, z)); return lerp(float3(0.02, 0.025, 0.035), c, step(0.1, z));', 0.28, 0),
         ('BoatGelcoat', True, 'return C * 0.88;', 0.35, 0), ('BoatTeak', False, 'float3 q = P / 5.0; return float3(0.33, 0.22, 0.13) * (frac(dot(q, normalize(Side))) < 0.08 ? 0.15 : 1.0);', 0.6, 0),
-        ('BoatCanvas', False, 'return C * 1.7;', 0.92, 0), ('Stainless', False, 'return float3(0.72, 0.73, 0.75);', 0.16, 1), ('BoatGlass', False, 'return float3(0.008, 0.011, 0.014);', 0.03, 0)]:
+        ('BoatCanvas', False, 'return C * 1.7;', 0.92, 0), ('Stainless', False, 'return float3(0.72, 0.73, 0.75);', 0.16, 1), ('BoatSpar', False, 'return float3(0.6, 0.62, 0.64);', 0.4, 1), ('BoatGlass', False, 'return float3(0.008, 0.011, 0.014);', 0.03, 0)]:
         m = Mat('M_' + name, **(dict(shading_model=unreal.MaterialShadingModel.MSM_CLEAR_COAT) if cc else {}))
         m.out(BASE_COLOR=m.hlsl(F3, base, C=m.vc(), P=m.wpos(), Side=m.axis(0, 1, 0)), ROUGHNESS=rough, METALLIC=metal, SPECULAR={'BoatGlass': 1.0, 'BoatCanvas': 0.12}.get(name, 0.5))
         if cc: m.out(CUSTOM_DATA0=0.9, CUSTOM_DATA1=0.05)
@@ -271,6 +271,19 @@ return lerp(lerp(white, navy, saturate(max(line_, ink))), float3(0.014, 0.078, 0
     m = Mat('M_BoatName', blend_mode=unreal.BlendMode.BLEND_MASKED); x = m.tex('Name', T['name_a19'], m.uv())
     m.out(BASE_COLOR=m.hlsl(F3, 'return X * 0 + float3(0.014, 0.078, 0.35);', X=(x, 'RGB')), OPACITY_MASK=m.hlsl(F1, 'return 1 - sqrt(X.r);', X=(x, 'RGB')), ROUGHNESS=0.35)
     m.bob(); M['BoatName'] = m.done()
+    # the Hunter 49 in slip A40: navy boot stripe with a fine line above, her lettering and emblem, and the ensign
+    m = Mat('M_HunterHull', shading_model=unreal.MaterialShadingModel.MSM_CLEAR_COAT)
+    m.out(BASE_COLOR=m.hlsl(F3, '''
+float z = P.z / 30.48; float3 white = 0.79, navy = float3(0.010, 0.022, 0.095);
+if (z < 0.12) return float3(0.012, 0.045, 0.16);
+return (z > 0.3 && z < 0.98) || (z > 1.06 && z < 1.14) ? navy : white;''', P=m.wpos()), ROUGHNESS=0.35, SPECULAR=0.5, CUSTOM_DATA0=0.9, CUSTOM_DATA1=0.05)
+    m.bob(); M['HunterHull'] = m.done()
+    for name, base in (('BoatDecal', '0.79'), ('SternDecal', 'C * 0.88')):   # navy ink on the white of the hull, and on the white of the molding
+        m = Mat('M_' + name, shading_model=unreal.MaterialShadingModel.MSM_CLEAR_COAT); x = m.tex('Mark', T['sign_hunter'], m.uv())
+        m.out(BASE_COLOR=m.hlsl(F3, 'return lerp(float3(0.010, 0.022, 0.095), %s, X.r);' % base, X=(x, 'RGB'), C=m.vc()), ROUGHNESS=0.35, SPECULAR=0.5, CUSTOM_DATA0=0.9, CUSTOM_DATA1=0.05)
+        m.bob(); M[name] = m.done()
+    for name, pic in (('BagPrint', 'sign_hunter'), ('Flag', 'sign_flag')):
+        m = Mat('M_' + name); m.out(BASE_COLOR=m.hlsl(F3, 'return X * 0.85;', X=(m.tex('Picture', T[pic], m.uv()), 'RGB')), ROUGHNESS=0.85, SPECULAR=0.2); m.bob(); M[name] = m.done()
     m = Mat('M_ClearVinyl', blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, translucency_lighting_mode=unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     m.out(BASE_COLOR=m.hlsl(F3, 'return float3(0.75, 0.8, 0.82);'), ROUGHNESS=0.08, SPECULAR=0.6, OPACITY=0.22)
     m.bob(); M['ClearVinyl'] = m.done()
@@ -377,7 +390,7 @@ def dress(mesh, name, M):
 
 
 SOLID = {'dock_walkable', 'gangways', 'land', 'far_shore', 'fence_panels', 'pedestal', 'piling', 'riverwalk', 'streets', 'gazebo', 'trestle', 'road_bridge', 'lamp_post', 'car', 'urinal'}
-FLAT = {'land', 'far_shore', 'riverwalk', 'streets', 'dock_walkable', 'signs_slips', 'signs_letters', 'seawall', 'piling', 'piling_cap', 'lamp_post', 'lamp_glass', 'pedestal_light', 'railroad_tie', 'gull_fly', 'gull_stand', 'gull_head', 'boat_dufour_36'}   # few triangles: Nanite would not help (and the Dufour has see-through windows)
+FLAT = {'land', 'far_shore', 'riverwalk', 'streets', 'dock_walkable', 'signs_slips', 'signs_letters', 'seawall', 'piling', 'piling_cap', 'lamp_post', 'lamp_glass', 'pedestal_light', 'railroad_tie', 'gull_fly', 'gull_stand', 'gull_head', 'boat_dufour_36', 'boat_hunter_49'}   # few triangles: Nanite would not help (and the Dufour and the Hunter have see-through windows)
 FOLDERS = [('boat_', 'Boats'), ('tree_', 'Trees'), ('far_', 'Distance'), ('walls_', 'Downtown'), ('roofs_', 'Downtown'), ('building', 'Downtown'), ('steeples', 'Downtown'), ('car', 'Downtown'), ('streets', 'Downtown'),
            ('rail', 'Railroad'), ('trestle', 'Railroad'), ('land', 'Ground'), ('riverwalk', 'Ground'), ('seawall', 'Ground'), ('fence', 'Ground'), ('lamp', 'Ground'), ('gazebo', 'Ground'), ('pool', 'Ground')]
 folder_of = lambda n: next((f for p, f in FOLDERS if n.startswith(p)), 'Docks')
@@ -572,6 +585,11 @@ def cameras():  # viewpoints for stills; the -MarinaShots option photographs eac
         views.append((name, (b[0] + far * math.cos(fore + a), b[1] + far * math.sin(fore + a), h), (math.degrees(math.atan2(look - h, far)), math.degrees(fore + a) + 180), fov))
     spot = lambda x, y, z: (b[0] + x * math.cos(fore) - y * math.sin(fore), b[1] + x * math.sin(fore) + y * math.cos(fore), z)   # cm ahead of and to the right of the middle of the boat
     for name, eye, look, fov in (('17_dufour_logo', spot(-300, 560, 150), spot(-225, 175, 60), 48), ('18_dufour_logo_port', spot(-270, -440, 130), spot(-225, -175, 60), 70), ('19_dufour_name', spot(-900, 30, 230), spot(-385, 0, 80), 45)):
+        views.append((name, eye, (math.degrees(math.atan2(look[2] - eye[2], math.dist(look[:2], eye[:2]))), math.degrees(math.atan2(look[1] - eye[1], look[0] - eye[0]))), fov))
+    h = LAY['instances']['boat_hunter_49'][0]; fore = 2 * math.atan2(h[5], h[6])   # the Hunter: places in feet ahead of, to the right of and above her middle
+    spot = lambda x, y, z: (h[0] + (x * math.cos(fore) - y * math.sin(fore)) * FT, h[1] + (x * math.sin(fore) + y * math.cos(fore)) * FT, z * FT)
+    for name, eye, look, fov in (('20_hunter_stern', spot(-46, 9, 12), spot(-20, 0, 6.5), 50), ('21_hunter_dock', spot(-36, -14, 7.6), spot(-14, 0, 6.5), 78), ('22_hunter_quarter', spot(-44, 34, 20), spot(-6, 0, 7), 50),
+                                 ('23_hunter_river', spot(56, 34, 14), spot(0, 0, 10), 60), ('24_hunter_cockpit', spot(-24, 1.5, 10.2), spot(-8, -0.5, 6.5), 80), ('25_hunter_port', spot(2, -62, 14), spot(0, 0, 12), 62), ('26_hunter_letters', spot(-12, 26, 5.5), spot(-9, 6, 4.2), 62)):
         views.append((name, eye, (math.degrees(math.atan2(look[2] - eye[2], math.dist(look[:2], eye[:2]))), math.degrees(math.atan2(look[1] - eye[1], look[0] - eye[0]))), fov))
     for name, loc, (pitch, yaw), fov in views:
         a = spawn(unreal.CameraActor, name, 'Cameras', loc, (pitch, yaw, 0)); c = a.camera_component; c.set_editor_property('field_of_view', fov); c.set_editor_property('constrain_aspect_ratio', False)
